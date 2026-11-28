@@ -3,7 +3,7 @@ import { Router } from '@effect/ui'
 import { Html, type HtmlHead, HtmlServer } from '@effect/ui/html'
 import { HtmlLocator, HtmlPlay, TestFiles } from '@effect/ui/html/testing'
 import { Locator, TestHost } from '@effect/ui/testing'
-import { Deferred, Effect, Layer } from 'effect'
+import { Deferred, Effect, Layer, PubSub, Stream } from 'effect'
 import { describe, expect, it, vi } from 'vite-plus/test'
 
 import {
@@ -11,6 +11,7 @@ import {
   CollectionsQuery,
   ComparisonQuery,
   LibraryServer,
+  LibrarySync,
   RankingQuery,
   RenameCollection,
   makeLibraryLayer,
@@ -330,6 +331,53 @@ describe('Site by Site Effect UI app', () => {
         yield* waitUntil(() => play.root.all(Locator.tag('table')).length > 0)
         yield* play.expect(Locator.text('alpha.test')).toExist()
         yield* play.expect(Locator.text('beta.test')).toExist()
+      }).pipe(Effect.scoped, Effect.provide(layers)),
+    )
+  })
+
+  it('refreshes active queries immediately when another tab broadcasts a library change', async () => {
+    const dbLayer = makeTestDbLayer()
+    const pubsub = await Effect.runPromise(PubSub.unbounded<void>())
+    const syncLayer = Layer.succeed(LibrarySync, {
+      notify: Effect.void,
+      changes: Stream.fromPubSub(pubsub),
+    })
+    const layers = Layer.mergeAll(
+      TestHost.layer(),
+      noopHtmlHost,
+      Router.memory({ routes: AppRoute, url: '/' }),
+      dbLayer,
+      makeLibraryLayer(dbLayer, syncLayer),
+    )
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const library = yield* LocalLibrary
+        const router = yield* Router.Router
+        const created = yield* library.createCollection({
+          name: 'Cross-tab test',
+          sourceType: 'paste',
+          websites: [
+            { inputUrl: 'https://a.test', normalizedUrl: 'https://a.test/', domain: 'a.test' },
+            { inputUrl: 'https://b.test', normalizedUrl: 'https://b.test/', domain: 'b.test' },
+          ],
+        })
+        const initialPair = yield* library.getNextPair(created.id)
+        expect(initialPair).not.toBeNull()
+
+        const play = yield* HtmlPlay.make(App, appProps)
+        yield* router.navigate(compareHref(created.id))
+        yield* waitUntil(() => play.root.all(Locator.text('0 comparisons')).length > 0)
+
+        // Simulate another browser tab recording a choice directly in IndexedDB and broadcasting.
+        yield* library.recordChoice({
+          collectionId: created.id,
+          pairId: initialPair!.id,
+          choice: 'left',
+        })
+        yield* PubSub.publish(pubsub, undefined)
+
+        yield* waitUntil(() => play.root.all(Locator.text('1 comparison')).length > 0)
       }).pipe(Effect.scoped, Effect.provide(layers)),
     )
   })

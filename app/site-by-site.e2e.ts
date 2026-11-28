@@ -817,4 +817,37 @@ describe('saved collection navigation (e2e)', () => {
       ).toBe(0)
     })
   })
+
+  it('synchronizes comparison votes across browser tabs live via BroadcastChannel', async () => {
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+    })
+    try {
+      const tab1 = await context.newPage()
+      await tab1.goto(`${baseUrl}/`)
+      await tab1.waitForFunction(() => {
+        const button = document.querySelector<HTMLButtonElement>('.home-submit')
+        return button?.disabled === false
+      })
+      await tab1.getByLabel('Links').fill('https://tab-one.test\nhttps://tab-two.test')
+      await tab1.getByRole('button', { name: 'Start comparing' }).click()
+      await tab1.waitForURL(/\/collections\/[^/]+\/compare$/)
+      await tab1.locator('.comparison-context-count').getByText('0 comparisons').waitFor()
+
+      const compareUrl = tab1.url()
+      const tab2 = await context.newPage()
+      await tab2.goto(compareUrl)
+      await tab2.locator('.comparison-context-count').getByText('0 comparisons').waitFor()
+      await tab2.getByRole('button', { name: /^Left/ }).click()
+      await tab2.locator('.comparison-context-count').getByText('1 comparison').waitFor()
+
+      // Tab 1 receives the BroadcastChannel update and can vote without a stale-pair error.
+      await tab1.locator('.comparison-context-count').getByText('1 comparison').waitFor()
+      await tab1.getByRole('button', { name: /^Right/ }).click()
+      await tab1.locator('.comparison-context-count').getByText('2 comparisons').waitFor()
+      expect(await tab1.getByText('This comparison is no longer current.').count()).toBe(0)
+    } finally {
+      await context.close()
+    }
+  })
 })

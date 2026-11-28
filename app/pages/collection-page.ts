@@ -47,7 +47,10 @@ export const CollectionPage = Html.component({
       if (!AsyncResult.isSuccess($.queries.collection) || $.queries.collection.value === null) {
         return $.model
       }
-      const nextName = name || $.model.renameDraft || ''
+      const nextName = (name || $.model.renameDraft || '').trim().slice(0, 80)
+      if (!nextName) {
+        return $.evolve({ renameDraft: null, error: null })
+      }
       return $.evolve({ error: null }).run(
         RenameCollection.make({ collectionId: $.queries.collection.value.id, name: nextName }).pipe(
           Command.match({

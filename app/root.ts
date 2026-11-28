@@ -1,7 +1,8 @@
-import { Head, Router, UiSchema } from '@effect/ui'
+import { Command, Component, Head, Router, Subscription, UiSchema } from '@effect/ui'
 import { Html, HtmlHead } from '@effect/ui/html'
-import { Effect, Schema } from 'effect'
+import { Effect, Schema, Stream } from 'effect'
 
+import { LibrarySync, SyncCrossTabLibrary } from './data/library-queries.ts'
 import { CollectionPage } from './pages/collection-page.ts'
 import { ComparePage } from './pages/compare-page.ts'
 import { HomePage } from './pages/home-page.ts'
@@ -10,6 +11,7 @@ import { AppRoute, homeHref } from './routes.ts'
 
 const Message = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
+  ReceivedCrossTabSync: {},
 })
 
 export const appProps = Effect.map(Router.currentRoute(AppRoute), (route) => ({ route }))
@@ -22,6 +24,16 @@ const prefetchRoutes = Router.prefetch(AppRoute, {
   NotFound: () => [],
 })
 
+const crossTabSync = Subscription.make(
+  'library/CrossTabSync',
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const sync = yield* LibrarySync
+      return sync.changes
+    }),
+  ).pipe(Stream.as(Message.ReceivedCrossTabSync())),
+)
+
 export const App = Html.component({
   name: 'App',
   props: Schema.Struct({ route: AppRoute }),
@@ -31,10 +43,13 @@ export const App = Html.component({
   init: ({ props }) => ({ route: props.route }),
   update: {
     ChangedRoute: ($, { route }) => $.evolve({ route }),
+    ReceivedCrossTabSync: ($) =>
+      $.run(Command.map(SyncCrossTabLibrary.make(), () => Component.noop)),
   },
   subscriptions: ({ model }) => [
     Router.subscription(AppRoute, model.route, (route) => Message.ChangedRoute({ route })),
     prefetchRoutes,
+    crossTabSync,
   ],
   head: ({ model: { route } }) => [
     HtmlHead.lang('en'),

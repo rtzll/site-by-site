@@ -343,6 +343,27 @@ describe('LocalLibrary (Effect)', () => {
       { isoDate },
     )
   })
+
+  it('keeps an existing collection unchanged when renamed to whitespace only', async () => {
+    await runLibrary(
+      Effect.gen(function* () {
+        const library = yield* LocalLibrary
+        const created = yield* library.createCollection({
+          name: 'Editorial',
+          sourceType: 'paste',
+          websites: [
+            { inputUrl: 'https://a.test', normalizedUrl: 'https://a.test/', domain: 'a.test' },
+          ],
+        })
+
+        const unchanged = yield* library.renameCollection(created.id, '   ')
+        expect(unchanged?.id).toBe(created.id)
+        expect(unchanged?.name).toBe('Editorial')
+        expect((yield* library.getCollection(created.id))?.name).toBe('Editorial')
+        expect(yield* library.renameCollection('missing-id', '   ')).toBeNull()
+      }),
+    )
+  })
 })
 
 function pickRankingFields(site: {

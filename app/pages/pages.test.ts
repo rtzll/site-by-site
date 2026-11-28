@@ -9,12 +9,14 @@ import {
   AddWebsites,
   ExportBackup,
   MarkSiteUnavailable,
+  RefreshComparison,
   RenameCollection,
   RestoreBackup,
   SubmitChoice,
   UndoLastAction,
 } from '../data/library-queries.ts'
 import {
+  ComparisonStaleError,
   LibraryOpenError,
   type CollectionSummary,
   type ComparisonPair,
@@ -110,6 +112,15 @@ describe('Page & component state machines (HtmlScene)', () => {
         .loaded('collection', { ...sampleCollection, name: 'Typography' })
         .expect(HtmlLocator.role('heading', { name: 'Typography' }))
         .toExist()
+
+      // Whitespace-only rename resets the draft without issuing RenameCollection.
+      s.type(HtmlLocator.label('Collection name'), '   ')
+        .click(HtmlLocator.role('button', { name: 'Rename' }))
+        .expectNone()
+        .expect(HtmlLocator.role('heading', { name: 'Typography' }))
+        .toExist()
+        .expect(HtmlLocator.label('Collection name'))
+        .toHaveValue('Typography')
 
       // Invalid URLs fail client-side without issuing AddWebsites.
       s.type(HtmlLocator.label('Website links'), 'not a url')
@@ -249,6 +260,17 @@ describe('Page & component state machines (HtmlScene)', () => {
         .toHaveAttribute('class', /^(?!.*is-loading)/)
         .expect(Locator.text('Last action undone'))
         .toBeAbsent()
+
+      // A stale comparison failure automatically triggers RefreshComparison to reload the live pair.
+      s.fireDocument('keydown', { key: 'ArrowLeft' })
+        .expectDefaultPrevented()
+        .expectHas(SubmitChoice)
+        .fail(SubmitChoice, new ComparisonStaleError())
+        .expectHas(RefreshComparison)
+        .resolve(RefreshComparison, undefined)
+        .resolve(HtmlCommand.Focus, { found: true })
+        .expect(Locator.text('This comparison is no longer current.'))
+        .toExist()
     }).pipe(Effect.scoped, Effect.runSync)
   })
 

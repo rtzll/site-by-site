@@ -1,6 +1,6 @@
 import { Command, Query } from '@effect/ui'
 import { HtmlFiles } from '@effect/ui/html'
-import { Clock, Effect, Layer, Schema } from 'effect'
+import { Clock, Context, Effect, Layer, Queue, Schema, Stream } from 'effect'
 
 import {
   CollectionSummary,
@@ -17,6 +17,71 @@ import { extractUrls } from '../utils/urls.ts'
 import { demoCollectionName, demoWebsiteUrls } from './demo-websites.ts'
 import { LocalLibrary } from './local-library.ts'
 
+const LIBRARY_SYNC_CHANNEL = 'site-by-site-library'
+
+export class LibrarySync extends Context.Service<
+  LibrarySync,
+  {
+    readonly notify: Effect.Effect<void>
+    readonly changes: Stream.Stream<void>
+  }
+>()('site-by-site/LibrarySync') {
+  static readonly noop = Layer.succeed(LibrarySync, {
+    notify: Effect.void,
+    changes: Stream.never,
+  })
+
+  static readonly browser = Layer.effect(
+    LibrarySync,
+    Effect.sync(() => {
+      const tabId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random()}`
+
+      const notify = Effect.sync(() => {
+        if (typeof BroadcastChannel === 'undefined') {
+          return
+        }
+        try {
+          const channel = new BroadcastChannel(LIBRARY_SYNC_CHANNEL)
+          // oxlint-disable-next-line unicorn/require-post-message-target-origin
+          channel.postMessage({ sender: tabId })
+          channel.close()
+        } catch {
+          // Ignore environments where BroadcastChannel is unavailable or restricted.
+        }
+      })
+
+      const changes: Stream.Stream<void> = Stream.callback((queue) => {
+        const onMessage = (event: MessageEvent<{ readonly sender?: string } | null>) => {
+          if (event.data?.sender === tabId) {
+            return
+          }
+          Queue.offerUnsafe(queue, undefined)
+        }
+
+        return Effect.gen(function* () {
+          if (typeof BroadcastChannel === 'undefined') {
+            return yield* Effect.never
+          }
+          const channel = new BroadcastChannel(LIBRARY_SYNC_CHANNEL)
+          channel.addEventListener('message', onMessage)
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              channel.removeEventListener('message', onMessage)
+              channel.close()
+            }),
+          )
+          return yield* Effect.never
+        })
+      })
+
+      return { notify, changes }
+    }),
+  )
+}
+
 const requestPersistentStorage = Effect.promise(async () => {
   try {
     await navigator.storage?.persist?.()
@@ -26,13 +91,14 @@ const requestPersistentStorage = Effect.promise(async () => {
 })
 
 // ---------------------------------------------------------------------------
-// Queries — local IndexedDB data, fresh until mutated by our Commands
+// Queries — short staleTime keeps Router.prefetch warm while refreshing on
+// reopen/visibility changes, paired with BroadcastChannel cross-tab sync
 // ---------------------------------------------------------------------------
 
 export class CollectionsQuery extends Query.Service<CollectionsQuery>()('library/Collections', {
   success: Schema.Array(CollectionSummary),
   error: LibraryError,
-  staleTime: 'Infinity',
+  staleTime: '1 second',
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -46,7 +112,7 @@ export class CollectionQuery extends Query.Service<CollectionQuery>()('library/C
   args: { collectionId: Schema.String },
   success: Schema.NullOr(CollectionSummary),
   error: LibraryError,
-  staleTime: 'Infinity',
+  staleTime: '1 second',
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -61,7 +127,7 @@ export class RankingQuery extends Query.Service<RankingQuery>()('library/Ranking
   args: { collectionId: Schema.String },
   success: RankingSnapshot,
   error: LibraryError,
-  staleTime: 'Infinity',
+  staleTime: '1 second',
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -80,7 +146,7 @@ export class ComparisonQuery extends Query.Service<ComparisonQuery>()('library/C
   args: { collectionId: Schema.String },
   success: ComparisonSnapshot,
   error: LibraryError,
-  staleTime: 'Infinity',
+  staleTime: '1 second',
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -117,6 +183,7 @@ export class CreateCollection extends Command.Service<CreateCollection>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const library = yield* LocalLibrary
+      const sync = yield* LibrarySync
       return ({
         name,
         sourceType,
@@ -132,7 +199,10 @@ export class CreateCollection extends Command.Service<CreateCollection>()(
             sourceType,
             websites,
           })
-          .pipe(Effect.tap(() => requestPersistentStorage))
+          .pipe(
+            Effect.tap(() => sync.notify),
+            Effect.tap(() => requestPersistentStorage),
+          )
     }),
   )
 }
@@ -149,6 +219,7 @@ export class OpenDemoCollection extends Command.Service<OpenDemoCollection>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const library = yield* LocalLibrary
+      const sync = yield* LibrarySync
       return () =>
         Effect.gen(function* () {
           const collections = yield* library.listCollections()
@@ -160,6 +231,9 @@ export class OpenDemoCollection extends Command.Service<OpenDemoCollection>()(
               sourceType: 'demo',
               websites: extractUrls(demoWebsiteUrls.join('\n')),
             }))
+          if (!existing) {
+            yield* sync.notify
+          }
           yield* requestPersistentStorage
           return demo
         })
@@ -197,8 +271,12 @@ export class RestoreBackup extends Command.Service<RestoreBackup>()('library/Res
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const library = yield* LocalLibrary
+      const sync = yield* LibrarySync
       return ({ backup }: { readonly backup: LocalLibraryExport }) =>
-        library.restoreData(backup).pipe(Effect.tap(() => requestPersistentStorage))
+        library.restoreData(backup).pipe(
+          Effect.tap(() => sync.notify),
+          Effect.tap(() => requestPersistentStorage),
+        )
     }),
   )
 }
@@ -227,8 +305,9 @@ export class RenameCollection extends Command.Service<RenameCollection>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const library = yield* LocalLibrary
+      const sync = yield* LibrarySync
       return ({ collectionId, name }: { readonly collectionId: string; readonly name: string }) =>
-        library.renameCollection(collectionId, name)
+        library.renameCollection(collectionId, name).pipe(Effect.tap(() => sync.notify))
     }),
   )
 }
@@ -248,13 +327,14 @@ export class AddWebsites extends Command.Service<AddWebsites>()('library/AddWebs
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const library = yield* LocalLibrary
+      const sync = yield* LibrarySync
       return ({
         collectionId,
         websites,
       }: {
         readonly collectionId: string
         readonly websites: readonly ImportedUrl[]
-      }) => library.addWebsites(collectionId, websites)
+      }) => library.addWebsites(collectionId, websites).pipe(Effect.tap(() => sync.notify))
     }),
   )
 }
@@ -281,6 +361,7 @@ export class SubmitChoice extends Command.Service<SubmitChoice>()('library/Submi
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const library = yield* LocalLibrary
+      const sync = yield* LibrarySync
       return ({
         collectionId,
         pairId,
@@ -292,6 +373,7 @@ export class SubmitChoice extends Command.Service<SubmitChoice>()('library/Submi
       }) =>
         Effect.gen(function* () {
           yield* library.recordChoice({ collectionId, pairId, choice })
+          yield* sync.notify
           yield* Effect.sleep('120 millis')
           const pair = yield* library.getNextPair(collectionId)
           const collection = yield* library.getCollection(collectionId)
@@ -326,6 +408,7 @@ export class MarkSiteUnavailable extends Command.Service<MarkSiteUnavailable>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const library = yield* LocalLibrary
+      const sync = yield* LibrarySync
       return ({
         collectionId,
         pairId,
@@ -337,6 +420,7 @@ export class MarkSiteUnavailable extends Command.Service<MarkSiteUnavailable>()(
       }) =>
         Effect.gen(function* () {
           const pair = yield* library.markSiteUnavailable({ collectionId, pairId, websiteId })
+          yield* sync.notify
           const collection = yield* library.getCollection(collectionId)
           return { collection, pair }
         })
@@ -362,14 +446,42 @@ export class UndoLastAction extends Command.Service<UndoLastAction>()('library/U
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const library = yield* LocalLibrary
+      const sync = yield* LibrarySync
       return ({ collectionId }: { readonly collectionId: string }) =>
         Effect.gen(function* () {
           const pair = yield* library.undoLastAction(collectionId)
+          yield* sync.notify
           const collection = yield* library.getCollection(collectionId)
           return { collection, pair }
         })
     }),
   )
+}
+
+export class SyncCrossTabLibrary extends Command.Service<SyncCrossTabLibrary>()(
+  'library/SyncCrossTabLibrary',
+  {
+    mode: 'switch',
+    success: Schema.Void,
+    invalidates: () => [CollectionsQuery, CollectionQuery, RankingQuery, ComparisonQuery],
+  },
+) {
+  static readonly layer = this.toLayer(() => Effect.void)
+}
+
+export class RefreshComparison extends Command.Service<RefreshComparison>()(
+  'library/RefreshComparison',
+  {
+    args: { collectionId: Schema.String },
+    mode: 'switch',
+    success: Schema.Void,
+    invalidates: ({ collectionId }) => [
+      ComparisonQuery.entry({ collectionId }),
+      CollectionQuery.entry({ collectionId }),
+    ],
+  },
+) {
+  static readonly layer = this.toLayer(() => Effect.void)
 }
 
 // ---------------------------------------------------------------------------
@@ -390,9 +502,14 @@ const LibraryHandlers = Layer.mergeAll(
   SubmitChoice.layer,
   MarkSiteUnavailable.layer,
   UndoLastAction.layer,
+  SyncCrossTabLibrary.layer,
+  RefreshComparison.layer,
 )
 
-export const LibraryLive = LibraryHandlers.pipe(Layer.provide(LocalLibrary.live))
+export const LibraryLive = LibraryHandlers.pipe(
+  Layer.provide(LocalLibrary.live),
+  Layer.provideMerge(LibrarySync.browser),
+)
 
 // On the server, IndexedDB does not exist. Queries stay pending while SSR renders
 // with `budget: 0`, so the initial shell renders immediately with zero local data
@@ -402,6 +519,8 @@ export const LibraryServer = Layer.mergeAll(
   CollectionQuery.toLayer(() => Effect.never),
   RankingQuery.toLayer(() => Effect.never),
   ComparisonQuery.toLayer(() => Effect.never),
+  SyncCrossTabLibrary.layer,
+  RefreshComparison.layer,
   Layer.mergeAll(
     CreateCollection.layer,
     OpenDemoCollection.layer,
@@ -413,8 +532,11 @@ export const LibraryServer = Layer.mergeAll(
     MarkSiteUnavailable.layer,
     UndoLastAction.layer,
   ).pipe(Layer.provide(LocalLibrary.server)),
-)
+).pipe(Layer.provideMerge(LibrarySync.noop))
 
-export function makeLibraryLayer(localLibraryLayer: Layer.Layer<LocalLibrary>) {
-  return LibraryHandlers.pipe(Layer.provide(localLibraryLayer))
+export function makeLibraryLayer(
+  localLibraryLayer: Layer.Layer<LocalLibrary>,
+  syncLayer: Layer.Layer<LibrarySync> = LibrarySync.noop,
+) {
+  return LibraryHandlers.pipe(Layer.provide(localLibraryLayer), Layer.provideMerge(syncLayer))
 }

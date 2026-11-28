@@ -385,7 +385,7 @@ export function makeLocalLibrary(
           const timestamp = yield* nowMillis()
           const trimmedName = name.trim().slice(0, 80)
           if (!trimmedName) {
-            return null
+            return yield* getCollection(collectionId)
           }
           const updated = yield* tryStorage('renameCollection', async () => {
             const collection = await database.get('collections', collectionId)

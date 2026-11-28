@@ -7,6 +7,7 @@ import { clampPercent, countLabel } from '../components/shared.ts'
 import {
   ComparisonQuery,
   MarkSiteUnavailable,
+  RefreshComparison,
   SubmitChoice,
   UndoLastAction,
 } from '../data/library-queries.ts'
@@ -29,10 +30,10 @@ const Message = UiSchema.TaggedEnum({
   ChangedFinePointer: { fine: Schema.Boolean },
   SubmittedChoice: { choice: VoteChoice },
   RecordedChoice: { choice: VoteChoice },
-  FailedChoice: { message: Schema.String },
+  FailedChoice: { message: Schema.String, stale: Schema.Boolean },
   MarkedSideUnavailable: { side: Side },
   CompletedMarkUnavailable: {},
-  FailedMarkUnavailable: { message: Schema.String },
+  FailedMarkUnavailable: { message: Schema.String, stale: Schema.Boolean },
   RequestedUndo: {},
   CompletedUndo: { restored: Schema.Boolean },
   FailedUndo: { message: Schema.String },
@@ -195,6 +196,7 @@ export const ComparePage = Html.component({
             onFailure: (error) =>
               Message.FailedChoice({
                 message: formatLibraryError(error, 'That choice could not be saved.'),
+                stale: error._tag === 'ComparisonStaleError',
               }),
           }),
         ),
@@ -206,13 +208,24 @@ export const ComparePage = Html.component({
         feedbackChoice: null,
         banner: Banner.Notice({ text: choice === 'skip' ? 'Pair skipped' : 'Choice saved' }),
       }).run(Command.map(ClearNotice.make(), () => Message.ClearedBanner())),
-    FailedChoice: ($, { message }) => {
+    FailedChoice: ($, { message, stale }) => {
       const next = $.evolve({
         mutating: false,
         feedbackChoice: null,
         banner: Banner.Error({ message }),
       })
-      return $.model.activePairId ? next.run(focusStage()) : next
+      const commands = [
+        ...(stale
+          ? [
+              Command.map(
+                RefreshComparison.make({ collectionId: $.props.collectionId }),
+                () => Component.noop,
+              ),
+            ]
+          : []),
+        ...($.model.activePairId ? [focusStage()] : []),
+      ]
+      return commands.length > 0 ? next.run(...commands) : next
     },
     MarkedSideUnavailable: ($, { side }) => {
       if (!AsyncResult.isSuccess($.queries.comparison) || $.model.mutating) {
@@ -240,6 +253,7 @@ export const ComparePage = Html.component({
             onFailure: (error) =>
               Message.FailedMarkUnavailable({
                 message: formatLibraryError(error, 'That site could not be marked unavailable.'),
+                stale: error._tag === 'ComparisonStaleError',
               }),
           }),
         ),
@@ -250,13 +264,24 @@ export const ComparePage = Html.component({
         mutating: false,
         banner: Banner.Notice({ text: 'Site removed from comparisons' }),
       }).run(Command.map(ClearNotice.make(), () => Message.ClearedBanner())),
-    FailedMarkUnavailable: ($, { message }) => {
+    FailedMarkUnavailable: ($, { message, stale }) => {
       const next = $.evolve({
         mutating: false,
         pairLoading: false,
         banner: Banner.Error({ message }),
       })
-      return $.model.activePairId ? next.run(focusStage()) : next
+      const commands = [
+        ...(stale
+          ? [
+              Command.map(
+                RefreshComparison.make({ collectionId: $.props.collectionId }),
+                () => Component.noop,
+              ),
+            ]
+          : []),
+        ...($.model.activePairId ? [focusStage()] : []),
+      ]
+      return commands.length > 0 ? next.run(...commands) : next
     },
     RequestedUndo: ($) => {
       if (!AsyncResult.isSuccess($.queries.comparison) || $.model.mutating) {
