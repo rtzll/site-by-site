@@ -1,4 +1,4 @@
-import type { ComparisonPair, VoteChoice } from '../data/local-library.ts'
+import type { ComparisonPair, VoteChoice } from '../domain/library.ts'
 
 export function orientPair(pair: ComparisonPair, swapped: boolean): ComparisonPair {
   if (!swapped) {

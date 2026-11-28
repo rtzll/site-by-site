@@ -1,55 +1,46 @@
 import { Command, Component, Head, UiSchema, type View } from '@effect/ui'
 import { Html, HtmlCommand, HtmlHead, HtmlSubscription } from '@effect/ui/html'
 import { Effect, Option, Schema } from 'effect'
+import { AsyncResult } from 'effect/reactivity'
 
 import { clampPercent, countLabel } from '../components/shared.ts'
 import {
-  CollectionSummarySchema,
-  ComparisonPairSchema,
-  LoadComparison,
+  ComparisonQuery,
   MarkSiteUnavailable,
   SubmitChoice,
   UndoLastAction,
-  VoteChoiceSchema,
-} from '../data/library-service.ts'
+} from '../data/library-queries.ts'
+import { VoteChoice, formatLibraryError } from '../domain/library.ts'
 import { collectionHref, homeHref, rankingHref } from '../routes.ts'
 import { orientPair, translateVisibleChoice } from '../services/pair-orientation.ts'
 
-const SideSchema = Schema.Literals(['left', 'right'])
+const Side = Schema.Literals(['left', 'right'])
+
+const Banner = UiSchema.TaggedEnum({
+  Idle: {},
+  Notice: { text: Schema.String },
+  SwapAck: {},
+  Error: { message: Schema.String },
+})
 
 const Message = UiSchema.TaggedEnum({
-  LoadedComparison: {
-    collection: Schema.NullOr(CollectionSummarySchema),
-    pair: Schema.NullOr(ComparisonPairSchema),
-  },
-  FailedLoad: { message: Schema.String },
+  SyncedPair: { pairId: Schema.NullOr(Schema.String) },
   ChangedViewport: { supported: Schema.Boolean },
   ChangedFinePointer: { fine: Schema.Boolean },
-  SubmittedChoice: { choice: VoteChoiceSchema },
-  RecordedChoice: {
-    choice: VoteChoiceSchema,
-    collection: Schema.NullOr(CollectionSummarySchema),
-    pair: Schema.NullOr(ComparisonPairSchema),
-  },
+  SubmittedChoice: { choice: VoteChoice },
+  RecordedChoice: { choice: VoteChoice },
   FailedChoice: { message: Schema.String },
-  MarkedSideUnavailable: { side: SideSchema },
-  CompletedMarkUnavailable: {
-    collection: Schema.NullOr(CollectionSummarySchema),
-    pair: Schema.NullOr(ComparisonPairSchema),
-  },
+  MarkedSideUnavailable: { side: Side },
+  CompletedMarkUnavailable: {},
   FailedMarkUnavailable: { message: Schema.String },
   RequestedUndo: {},
-  CompletedUndo: {
-    collection: Schema.NullOr(CollectionSummarySchema),
-    pair: Schema.NullOr(ComparisonPairSchema),
-  },
+  CompletedUndo: { restored: Schema.Boolean },
   FailedUndo: { message: Schema.String },
   SwappedSides: {},
-  ClearedSwapAck: {},
-  ClearedNotice: {},
+  ClearedBanner: {},
   TimedOutPairLoading: { pairId: Schema.String },
-  LoadedFrame: { side: SideSchema },
-  PressedPeek: { side: SideSchema },
+  LoadedFrame: { side: Side },
+  PressedPeek: { side: Side },
   ReleasedPeek: {},
   WindowBlurred: {},
   PausedKeyboard: {},
@@ -62,19 +53,18 @@ const Message = UiSchema.TaggedEnum({
 
 const ComparisonStageRef = Html.ref('ComparisonStage', 'main')
 
-const ClearComparisonNotice = Command.make('compare/ClearNotice', { mode: 'switch' }, () =>
-  Effect.sleep('4 seconds').pipe(Effect.as(Message.ClearedNotice())),
+export const ClearNotice = Command.make('compare/ClearNotice', { mode: 'switch' }, () =>
+  Effect.sleep('4 seconds'),
 )
 
 const ClearSwapAck = Command.make('compare/ClearSwapAck', { mode: 'switch' }, () =>
-  Effect.sleep('1 second').pipe(Effect.as(Message.ClearedSwapAck())),
+  Effect.sleep('1 second'),
 )
 
-const TimeoutPairLoading = Command.make(
+export const TimeoutPairLoading = Command.make(
   'compare/TimeoutPairLoading',
   { args: { pairId: Schema.String }, mode: 'switch' },
-  ({ pairId }) =>
-    Effect.sleep('2500 millis').pipe(Effect.as(Message.TimedOutPairLoading({ pairId }))),
+  () => Effect.sleep('2500 millis'),
 )
 
 const CheckIframeFocus = Command.make('compare/CheckIframeFocus', { mode: 'switch' }, () =>
@@ -95,11 +85,8 @@ export const ComparePage = Html.component({
   name: 'ComparePage',
   props: Schema.Struct({ collectionId: Schema.String }),
   model: Schema.Struct({
-    loading: Schema.Boolean,
-    collection: Schema.NullOr(CollectionSummarySchema),
-    pair: Schema.NullOr(ComparisonPairSchema),
-    working: Schema.Boolean,
-    error: Schema.NullOr(Schema.String),
+    activePairId: Schema.NullOr(Schema.String),
+    mutating: Schema.Boolean,
     dividerPercent: Schema.Number,
     savedDividerPercent: Schema.Number,
     draggingDivider: Schema.Boolean,
@@ -110,258 +97,239 @@ export const ComparePage = Html.component({
     rightLoaded: Schema.Boolean,
     keyboardPaused: Schema.Boolean,
     sidesSwapped: Schema.Boolean,
-    swapAcknowledgement: Schema.Boolean,
-    feedbackChoice: Schema.NullOr(VoteChoiceSchema),
-    undoAvailable: Schema.Boolean,
-    comparisonNotice: Schema.NullOr(Schema.String),
-    comparisonViewportSupported: Schema.Boolean,
+    feedbackChoice: Schema.NullOr(VoteChoice),
+    banner: Banner,
+    viewportSupported: Schema.Boolean,
     hasFinePointer: Schema.Boolean,
   }),
   message: Message,
   restore: false,
+  queries: {
+    comparison: {
+      query: ComparisonQuery,
+      args: ({ props }) => ({ collectionId: props.collectionId }),
+      onChange: (result) =>
+        AsyncResult.isSuccess(result)
+          ? Message.SyncedPair({ pairId: result.value.pair?.id ?? null })
+          : Message.SyncedPair({ pairId: null }),
+    },
+  },
 }).make({
-  init: ($) =>
-    $.set({
-      loading: true,
-      collection: null,
-      pair: null,
-      working: false,
-      error: null,
-      dividerPercent: 50,
-      savedDividerPercent: 50,
-      draggingDivider: false,
-      stageLeft: 0,
-      stageWidth: 0,
-      pairLoading: false,
-      leftLoaded: false,
-      rightLoaded: false,
-      keyboardPaused: false,
-      sidesSwapped: false,
-      swapAcknowledgement: false,
-      feedbackChoice: null,
-      undoAvailable: false,
-      comparisonNotice: null,
-      comparisonViewportSupported: true,
-      hasFinePointer: true,
-    }).run(
-      LoadComparison.make({ collectionId: $.props.collectionId }).pipe(
-        Command.match({
-          onSuccess: ({ collection, pair }) => Message.LoadedComparison({ collection, pair }),
-          onFailure: ({ message }) => Message.FailedLoad({ message }),
-        }),
-      ),
-    ),
+  init: () => ({
+    activePairId: null,
+    mutating: false,
+    dividerPercent: 50,
+    savedDividerPercent: 50,
+    draggingDivider: false,
+    stageLeft: 0,
+    stageWidth: 0,
+    pairLoading: false,
+    leftLoaded: false,
+    rightLoaded: false,
+    keyboardPaused: false,
+    sidesSwapped: false,
+    feedbackChoice: null,
+    banner: Banner.Idle(),
+    viewportSupported: true,
+    hasFinePointer: true,
+  }),
   update: {
-    LoadedComparison: ($, { collection, pair }) => {
+    SyncedPair: ($, { pairId }) => {
+      if (pairId === $.model.activePairId) {
+        return $.model
+      }
       const next = $.evolve({
-        loading: false,
-        collection,
-        pair,
-        undoAvailable: Boolean(collection?.canUndoLastAction),
+        activePairId: pairId,
         dividerPercent: 50,
-        pairLoading: pair !== null,
+        pairLoading: pairId !== null,
         leftLoaded: false,
         rightLoaded: false,
         keyboardPaused: false,
         sidesSwapped: false,
-        swapAcknowledgement: false,
-        error: null,
+        banner: $.model.banner._tag === 'SwapAck' ? Banner.Idle() : $.model.banner,
       })
-      if (!pair) {
-        return next
+      if (pairId === null) {
+        return next.run(Command.interrupt(ClearSwapAck), Command.interrupt(TimeoutPairLoading))
       }
       return next.run(
-        TimeoutPairLoading.make({ pairId: pair.id }),
-        ...($.model.comparisonViewportSupported ? [focusStage()] : []),
+        Command.interrupt(ClearSwapAck),
+        Command.map(TimeoutPairLoading.make({ pairId }), () =>
+          Message.TimedOutPairLoading({ pairId }),
+        ),
+        ...($.model.viewportSupported ? [focusStage()] : []),
       )
     },
-    FailedLoad: ($, { message }) => $.evolve({ loading: false, error: message }),
     ChangedViewport: ($, { supported }) => {
       const next = $.evolve({
-        comparisonViewportSupported: supported,
+        viewportSupported: supported,
         keyboardPaused: false,
       })
-      return supported && $.model.pair !== null ? next.run(focusStage()) : next
+      const hasPair =
+        AsyncResult.isSuccess($.queries.comparison) && $.queries.comparison.value.pair !== null
+      return supported && hasPair ? next.run(focusStage()) : next
     },
     ChangedFinePointer: ($, { fine }) => $.evolve({ hasFinePointer: fine }),
     SubmittedChoice: ($, { choice }) => {
-      if (!$.model.collection || !$.model.pair || $.model.working) {
+      if (!AsyncResult.isSuccess($.queries.comparison) || $.model.mutating) {
+        return $.model
+      }
+      const { collection, pair } = $.queries.comparison.value
+      if (!collection || !pair) {
         return $.model
       }
       return $.evolve({
-        working: true,
+        mutating: true,
         feedbackChoice: choice,
         keyboardPaused: false,
-        error: null,
-        comparisonNotice: null,
+        banner: Banner.Idle(),
       }).run(
-        Command.interrupt(ClearComparisonNotice),
+        Command.interrupt(ClearNotice),
+        Command.interrupt(ClearSwapAck),
         SubmitChoice.make({
-          collectionId: $.model.collection.id,
-          pairId: $.model.pair.id,
+          collectionId: collection.id,
+          pairId: pair.id,
           choice: translateVisibleChoice(choice, $.model.sidesSwapped),
         }).pipe(
           Command.match({
-            onSuccess: ({ collection, pair }) =>
-              Message.RecordedChoice({ choice, collection, pair }),
-            onFailure: ({ message }) => Message.FailedChoice({ message }),
+            onSuccess: () => Message.RecordedChoice({ choice }),
+            onFailure: (error) =>
+              Message.FailedChoice({
+                message: formatLibraryError(error, 'That choice could not be saved.'),
+              }),
           }),
         ),
       )
     },
-    RecordedChoice: ($, { choice, collection, pair }) => {
-      const next = $.evolve({
-        working: false,
-        collection,
-        pair,
+    RecordedChoice: ($, { choice }) =>
+      $.evolve({
+        mutating: false,
         feedbackChoice: null,
-        dividerPercent: 50,
-        pairLoading: pair !== null,
-        leftLoaded: false,
-        rightLoaded: false,
-        keyboardPaused: false,
-        sidesSwapped: false,
-        swapAcknowledgement: false,
-        undoAvailable: Boolean(collection?.canUndoLastAction),
-        comparisonNotice: choice === 'skip' ? 'Pair skipped' : 'Choice saved',
-        error: null,
-      })
-      return next.run(
-        Command.interrupt(ClearSwapAck),
-        ClearComparisonNotice.make(),
-        ...(pair ? [TimeoutPairLoading.make({ pairId: pair.id }), focusStage()] : []),
-      )
-    },
+        banner: Banner.Notice({ text: choice === 'skip' ? 'Pair skipped' : 'Choice saved' }),
+      }).run(Command.map(ClearNotice.make(), () => Message.ClearedBanner())),
     FailedChoice: ($, { message }) => {
-      const next = $.evolve({ working: false, feedbackChoice: null, error: message })
-      return $.model.pair ? next.run(focusStage()) : next
+      const next = $.evolve({
+        mutating: false,
+        feedbackChoice: null,
+        banner: Banner.Error({ message }),
+      })
+      return $.model.activePairId ? next.run(focusStage()) : next
     },
     MarkedSideUnavailable: ($, { side }) => {
-      if (!$.model.collection || !$.model.pair || $.model.working) {
+      if (!AsyncResult.isSuccess($.queries.comparison) || $.model.mutating) {
         return $.model
       }
-      const websiteId = orientPair($.model.pair, $.model.sidesSwapped)[side].id
+      const { collection, pair } = $.queries.comparison.value
+      if (!collection || !pair) {
+        return $.model
+      }
+      const websiteId = orientPair(pair, $.model.sidesSwapped)[side].id
       return $.evolve({
-        working: true,
+        mutating: true,
         pairLoading: true,
-        error: null,
-        comparisonNotice: null,
+        banner: Banner.Idle(),
       }).run(
-        Command.interrupt(ClearComparisonNotice),
+        Command.interrupt(ClearNotice),
+        Command.interrupt(ClearSwapAck),
         MarkSiteUnavailable.make({
-          collectionId: $.model.collection.id,
-          pairId: $.model.pair.id,
+          collectionId: collection.id,
+          pairId: pair.id,
           websiteId,
         }).pipe(
           Command.match({
-            onSuccess: ({ collection, pair }) =>
-              Message.CompletedMarkUnavailable({ collection, pair }),
-            onFailure: ({ message }) => Message.FailedMarkUnavailable({ message }),
+            onSuccess: () => Message.CompletedMarkUnavailable(),
+            onFailure: (error) =>
+              Message.FailedMarkUnavailable({
+                message: formatLibraryError(error, 'That site could not be marked unavailable.'),
+              }),
           }),
         ),
       )
     },
-    CompletedMarkUnavailable: ($, { collection, pair }) => {
-      const next = $.evolve({
-        working: false,
-        collection,
-        pair,
-        dividerPercent: 50,
-        pairLoading: pair !== null,
-        leftLoaded: false,
-        rightLoaded: false,
-        keyboardPaused: false,
-        sidesSwapped: false,
-        swapAcknowledgement: false,
-        undoAvailable: Boolean(collection?.canUndoLastAction),
-        comparisonNotice: 'Site removed from comparisons',
-        error: null,
-      })
-      return next.run(
-        Command.interrupt(ClearSwapAck),
-        ClearComparisonNotice.make(),
-        ...(pair ? [TimeoutPairLoading.make({ pairId: pair.id }), focusStage()] : []),
-      )
-    },
+    CompletedMarkUnavailable: ($) =>
+      $.evolve({
+        mutating: false,
+        banner: Banner.Notice({ text: 'Site removed from comparisons' }),
+      }).run(Command.map(ClearNotice.make(), () => Message.ClearedBanner())),
     FailedMarkUnavailable: ($, { message }) => {
-      const next = $.evolve({ working: false, pairLoading: false, error: message })
-      return $.model.pair ? next.run(focusStage()) : next
+      const next = $.evolve({
+        mutating: false,
+        pairLoading: false,
+        banner: Banner.Error({ message }),
+      })
+      return $.model.activePairId ? next.run(focusStage()) : next
     },
     RequestedUndo: ($) => {
-      if (!$.model.collection || $.model.working || !$.model.undoAvailable) {
+      if (!AsyncResult.isSuccess($.queries.comparison) || $.model.mutating) {
+        return $.model
+      }
+      const { collection } = $.queries.comparison.value
+      if (!collection?.canUndoLastAction) {
         return $.model
       }
       return $.evolve({
-        working: true,
-        error: null,
-        comparisonNotice: null,
+        mutating: true,
+        banner: Banner.Idle(),
       }).run(
-        Command.interrupt(ClearComparisonNotice),
-        UndoLastAction.make({ collectionId: $.model.collection.id }).pipe(
+        Command.interrupt(ClearNotice),
+        Command.interrupt(ClearSwapAck),
+        UndoLastAction.make({ collectionId: collection.id }).pipe(
           Command.match({
-            onSuccess: ({ collection, pair }) => Message.CompletedUndo({ collection, pair }),
-            onFailure: ({ message }) => Message.FailedUndo({ message }),
+            onSuccess: ({ pair }) => Message.CompletedUndo({ restored: pair !== null }),
+            onFailure: (error) =>
+              Message.FailedUndo({
+                message: formatLibraryError(error, 'The last action could not be undone.'),
+              }),
           }),
         ),
       )
     },
-    CompletedUndo: ($, { collection, pair }) => {
-      if (!pair) {
+    CompletedUndo: ($, { restored }) => {
+      if (!restored) {
         return $.evolve({
-          working: false,
-          collection,
-          undoAvailable: Boolean(collection?.canUndoLastAction),
-          error: 'There is no comparison action to undo.',
+          mutating: false,
+          banner: Banner.Error({ message: 'There is no comparison action to undo.' }),
         })
       }
       return $.evolve({
-        working: false,
-        collection,
-        pair,
-        dividerPercent: 50,
-        pairLoading: true,
-        leftLoaded: false,
-        rightLoaded: false,
-        keyboardPaused: false,
-        sidesSwapped: false,
-        swapAcknowledgement: false,
-        undoAvailable: Boolean(collection?.canUndoLastAction),
-        comparisonNotice: 'Last action undone',
-        error: null,
-      }).run(
-        Command.interrupt(ClearSwapAck),
-        ClearComparisonNotice.make(),
-        TimeoutPairLoading.make({ pairId: pair.id }),
-        focusStage(),
-      )
+        mutating: false,
+        banner: Banner.Notice({ text: 'Last action undone' }),
+      }).run(Command.map(ClearNotice.make(), () => Message.ClearedBanner()))
     },
     FailedUndo: ($, { message }) => {
-      const next = $.evolve({ working: false, error: message })
-      return $.model.pair ? next.run(focusStage()) : next
+      const next = $.evolve({
+        mutating: false,
+        banner: Banner.Error({ message }),
+      })
+      return $.model.activePairId ? next.run(focusStage()) : next
     },
     SwappedSides: ($) => {
-      if (!$.model.pair || $.model.working) {
+      if (!$.model.activePairId || $.model.mutating) {
         return $.model
       }
       return $.evolve({
         sidesSwapped: !$.model.sidesSwapped,
-        swapAcknowledgement: true,
         keyboardPaused: false,
         dividerPercent: 50,
-      }).run(ClearSwapAck.make(), focusStage())
+        banner: Banner.SwapAck(),
+      }).run(
+        Command.interrupt(ClearNotice),
+        Command.map(ClearSwapAck.make(), () => Message.ClearedBanner()),
+        focusStage(),
+      )
     },
-    ClearedSwapAck: ($) => $.evolve({ swapAcknowledgement: false }),
-    ClearedNotice: ($) => $.evolve({ comparisonNotice: null }),
+    ClearedBanner: ($) => $.evolve({ banner: Banner.Idle() }),
     TimedOutPairLoading: ($, { pairId }) =>
-      $.model.pair?.id === pairId ? $.evolve({ pairLoading: false }) : $.model,
+      $.model.activePairId === pairId ? $.evolve({ pairLoading: false }) : $.model,
     LoadedFrame: ($, { side }) => {
       const leftLoaded = side === 'left' ? true : $.model.leftLoaded
       const rightLoaded = side === 'right' ? true : $.model.rightLoaded
-      return $.evolve({
+      const bothLoaded = leftLoaded && rightLoaded
+      const next = $.evolve({
         leftLoaded,
         rightLoaded,
-        pairLoading: leftLoaded && rightLoaded ? false : $.model.pairLoading,
+        pairLoading: bothLoaded ? false : $.model.pairLoading,
       })
+      return bothLoaded ? next.run(Command.interrupt(TimeoutPairLoading)) : next
     },
     PressedPeek: ($, { side }) =>
       $.evolve({
@@ -370,7 +338,7 @@ export const ComparePage = Html.component({
       }),
     ReleasedPeek: ($) => $.evolve({ dividerPercent: $.model.savedDividerPercent }),
     WindowBlurred: ($) =>
-      $.model.hasFinePointer && $.model.pair !== null && $.model.comparisonViewportSupported
+      $.model.hasFinePointer && $.model.activePairId !== null && $.model.viewportSupported
         ? $.run(CheckIframeFocus.make())
         : $.model,
     PausedKeyboard: ($) => $.evolve({ keyboardPaused: true }),
@@ -420,57 +388,29 @@ export const ComparePage = Html.component({
     HtmlSubscription.onMediaQuery('(any-pointer: fine)', (fine) =>
       Message.ChangedFinePointer({ fine }),
     ),
-    model.comparisonViewportSupported &&
-      HtmlSubscription.onDocument(
-        'keydown',
-        (payload) => {
-          if (
-            !model.comparisonViewportSupported ||
-            payload.meta ||
-            payload.ctrl ||
-            payload.alt ||
-            model.working ||
-            payload.repeat
-          ) {
-            return undefined
-          }
-          if (payload.key === 'ArrowLeft') {
-            return Message.SubmittedChoice({ choice: 'left' })
-          }
-          if (payload.key === 'ArrowRight') {
-            return Message.SubmittedChoice({ choice: 'right' })
-          }
-          if (payload.key === 'ArrowDown') {
-            return Message.SubmittedChoice({ choice: 'skip' })
-          }
-          if (payload.key.toLowerCase() === 's') {
-            return Message.SwappedSides()
-          }
-          if (payload.key.toLowerCase() === 'z') {
-            return Message.MarkedSideUnavailable({ side: 'left' })
-          }
-          if (payload.key.toLowerCase() === 'x') {
-            return Message.MarkedSideUnavailable({ side: 'right' })
-          }
-          if (payload.key.toLowerCase() === 'u') {
-            return Message.RequestedUndo()
-          }
-          if (payload.key === '1') {
-            return Message.PressedPeek({ side: 'left' })
-          }
-          if (payload.key === '2') {
-            return Message.PressedPeek({ side: 'right' })
-          }
-          return undefined
-        },
-        { preventDefault: true },
-      ),
-    model.comparisonViewportSupported &&
+    model.viewportSupported &&
+      !model.mutating &&
+      HtmlSubscription.shortcuts([
+        { key: 'ArrowLeft', message: Message.SubmittedChoice({ choice: 'left' }) },
+        { key: 'ArrowRight', message: Message.SubmittedChoice({ choice: 'right' }) },
+        { key: 'ArrowDown', message: Message.SubmittedChoice({ choice: 'skip' }) },
+        { key: 's', message: Message.SwappedSides() },
+        { key: 'S', message: Message.SwappedSides() },
+        { key: 'z', message: Message.MarkedSideUnavailable({ side: 'left' }) },
+        { key: 'Z', message: Message.MarkedSideUnavailable({ side: 'left' }) },
+        { key: 'x', message: Message.MarkedSideUnavailable({ side: 'right' }) },
+        { key: 'X', message: Message.MarkedSideUnavailable({ side: 'right' }) },
+        { key: 'u', message: Message.RequestedUndo() },
+        { key: 'U', message: Message.RequestedUndo() },
+        { key: '1', message: Message.PressedPeek({ side: 'left' }) },
+        { key: '2', message: Message.PressedPeek({ side: 'right' }) },
+      ]),
+    model.viewportSupported &&
       HtmlSubscription.onDocument('keyup', ({ key }) =>
         key === '1' || key === '2' ? Message.ReleasedPeek() : undefined,
       ),
-    model.comparisonViewportSupported &&
-      model.pair !== null &&
+    model.viewportSupported &&
+      model.activePairId !== null &&
       HtmlSubscription.onWindow('blur', Message.WindowBlurred()),
   ],
   head: () => [
@@ -484,272 +424,300 @@ export const ComparePage = Html.component({
         .class('app-shell workspace-shell')
         .children(h.main.class('workspace-main isolate').children(content))
 
-    if (model.loading) {
-      return renderState(
-        h.div
-          .class('workspace-state loading-page')
-          .attr('aria-live', 'polite')
-          .children(h.p('Opening your local library…')),
-      )
-    }
+    const working =
+      model.mutating ||
+      h.isRunning(SubmitChoice) ||
+      h.isRunning(MarkSiteUnavailable) ||
+      h.isRunning(UndoLastAction)
 
-    if (model.collection === null) {
-      return renderState(
-        h.div
-          .class('workspace-state')
-          .children(
-            h.h1(model.error ? 'Comparison could not be opened' : 'Collection not found'),
-            model.error
-              ? h.p.attr('role', 'alert').children(model.error)
-              : h.p('It may have been created in another browser or cleared from this one.'),
-            h.a.class('workspace-control').attr('href', homeHref()).children('Return home'),
-          ),
-      )
-    }
+    const errorMessage = model.banner._tag === 'Error' ? model.banner.message : null
 
-    if (!model.comparisonViewportSupported) {
-      return renderState(
-        h.div
-          .class('workspace-state comparison-width-state')
-          .children(
-            h.h1('Comparison needs a wider window'),
-            h.p(
-              'Use a window at least 640 pixels wide to compare two websites. Your collection and ranking are still available here.',
-            ),
-            model.error !== null && h.p.attr('role', 'alert').children(model.error),
-            h.div
-              .class('workspace-state-actions')
-              .children(
-                h.a
-                  .class('workspace-state-link')
-                  .attr('href', collectionHref(model.collection.id))
-                  .children('View collection'),
-                h.a
-                  .class('workspace-state-link')
-                  .attr('href', rankingHref(model.collection.id))
-                  .children('View ranking'),
-              ),
-          ),
-      )
-    }
-
-    if (model.pair === null) {
-      return renderState(
-        h.div
-          .class('workspace-state')
-          .children(
-            h.h1('Two available sites are needed'),
-            model.error
-              ? h.p.attr('role', 'alert').children(model.error)
-              : h.p(
-                  model.undoAvailable
-                    ? 'Undo the last action or return to the collection to add more websites.'
-                    : 'Return to the collection to add more websites.',
-                ),
-            h.div
-              .class('workspace-state-actions')
-              .children(
-                model.undoAvailable &&
-                  h.button
-                    .class('workspace-control')
-                    .attrs({ type: 'button', 'aria-keyshortcuts': 'u' })
-                    .disabled(model.working)
-                    .on('click', Message.RequestedUndo())
-                    .children('Undo last action'),
-                h.a
-                  .class('workspace-state-link')
-                  .attr('href', collectionHref(model.collection.id))
-                  .children('View collection'),
-                h.a
-                  .class('workspace-state-link')
-                  .attr('href', rankingHref(model.collection.id))
-                  .children('View ranking'),
-              ),
-          ),
-      )
-    }
-
-    const { pair } = model
-    const visiblePair = orientPair(pair, model.sidesSwapped)
-    const visibleSideLoading = {
-      left: !model.pairLoading && !(model.sidesSwapped ? model.rightLoaded : model.leftLoaded),
-      right: !model.pairLoading && !(model.sidesSwapped ? model.leftLoaded : model.rightLoaded),
-    }
-
-    return h.main
-      .ref(ComparisonStageRef)
-      .class('comparison-stage isolate', model.pairLoading && 'is-loading')
-      .style({ '--divider': `${model.dividerPercent}%` })
-      .attrs({ tabindex: '-1', 'data-comparison': '' })
-      .children(
-        h.div
-          .class(
-            'site-layer',
-            model.sidesSwapped ? 'site-layer-right' : 'site-layer-left',
-            !model.leftLoaded && 'is-frame-loading',
-          )
-          .children(
-            h.span.class('site-layer-spinner').attr('aria-hidden', 'true'),
-            h.iframe
-              .key(`left-${pair.id}`)
-              .attrs({
-                title: `${model.sidesSwapped ? 'Right' : 'Left'}: ${pair.left.domain}`,
-                src: pair.left.url,
-                referrerpolicy: 'no-referrer',
-              })
-              .on('load', Message.LoadedFrame({ side: 'left' })),
-          ),
-        h.div
-          .class(
-            'site-layer',
-            model.sidesSwapped ? 'site-layer-left' : 'site-layer-right',
-            !model.rightLoaded && 'is-frame-loading',
-          )
-          .children(
-            h.span.class('site-layer-spinner').attr('aria-hidden', 'true'),
-            h.iframe
-              .key(`right-${pair.id}`)
-              .attrs({
-                title: `${model.sidesSwapped ? 'Left' : 'Right'}: ${pair.right.domain}`,
-                src: pair.right.url,
-                referrerpolicy: 'no-referrer',
-              })
-              .on('load', Message.LoadedFrame({ side: 'right' })),
-          ),
-        h.div.class('comparison-loading').children(h.span(), h.p('Preparing comparison')),
-        h.div
-          .class('divider')
-          .attrs({ 'data-divider': '', 'aria-hidden': 'true' })
-          .on('pointerdown', ({ x }) => Message.StartedDrag({ x }), { capturePointer: true })
-          .on('pointermove', ({ x }) => Message.MovedDrag({ x }))
-          .on('pointerup', Message.EndedDrag())
-          .on('pointercancel', Message.EndedDrag())
-          .on('dblclick', Message.ResetDivider())
-          .children(h.span.class('divider-line'), h.span.class('divider-handle')),
-        h.a
-          .class('comparison-context')
-          .attr('href', collectionHref(model.collection.id))
-          .children(
-            h.span.attr('aria-hidden', 'true').children('←'),
-            h.span.class('comparison-context-name').children(model.collection.name),
-            h.span
-              .class('comparison-context-count')
-              .children(countLabel(model.collection.comparisonCount, 'comparison')),
-          ),
-        h.div.class('comparison-dock').children(
+    return AsyncResult.matchWithError(h.queries.comparison, {
+      onInitial: () =>
+        renderState(
           h.div
-            .class('comparison-hint', model.error !== null && 'is-error')
+            .class('workspace-state loading-page')
+            .attr('aria-live', 'polite')
+            .children(h.p('Opening your local library…')),
+        ),
+      onError: (error) =>
+        renderState(
+          h.div
+            .class('workspace-state')
             .children(
-              h.p
-                .attr('role', model.error ? 'alert' : 'status')
-                .children(
-                  model.error ??
-                    (model.keyboardPaused
-                      ? 'Click the divider to use keys'
-                      : model.swapAcknowledgement
-                        ? 'Sides switched'
-                        : (model.comparisonNotice ?? 'Drag the divider to inspect both sites')),
+              h.h1('Comparison could not be opened'),
+              h.p.attr('role', 'alert').children(formatLibraryError(error)),
+              h.a.class('workspace-control').attr('href', homeHref()).children('Return home'),
+            ),
+        ),
+      onDefect: () =>
+        renderState(
+          h.div
+            .class('workspace-state')
+            .children(
+              h.h1('Comparison could not be opened'),
+              h.p.attr('role', 'alert').children('Your local library could not be opened.'),
+              h.a.class('workspace-control').attr('href', homeHref()).children('Return home'),
+            ),
+        ),
+      onSuccess: ({ value: { collection, pair } }) => {
+        if (collection === null) {
+          return renderState(
+            h.div
+              .class('workspace-state')
+              .children(
+                h.h1('Collection not found'),
+                h.p('It may have been created in another browser or cleared from this one.'),
+                h.a.class('workspace-control').attr('href', homeHref()).children('Return home'),
+              ),
+          )
+        }
+
+        if (!model.viewportSupported) {
+          return renderState(
+            h.div
+              .class('workspace-state comparison-width-state')
+              .children(
+                h.h1('Comparison needs a wider window'),
+                h.p(
+                  'Use a window at least 640 pixels wide to compare two websites. Your collection and ranking are still available here.',
                 ),
-              model.undoAvailable &&
-                model.comparisonNotice !== null &&
-                h.button
-                  .attrs({ type: 'button', 'aria-keyshortcuts': 'u' })
-                  .disabled(model.working)
-                  .on('click', Message.RequestedUndo())
+                errorMessage !== null && h.p.attr('role', 'alert').children(errorMessage),
+                h.div
+                  .class('workspace-state-actions')
                   .children(
-                    h.span('Undo'),
-                    h.kbd.class('shortcut-key').attr('aria-hidden', 'true').children('U'),
+                    h.a
+                      .class('workspace-state-link')
+                      .attr('href', collectionHref(collection.id))
+                      .children('View collection'),
+                    h.a
+                      .class('workspace-state-link')
+                      .attr('href', rankingHref(collection.id))
+                      .children('View ranking'),
                   ),
-            ),
-          h.div
-            .class('comparison-choices')
-            .attr('aria-label', 'Choose a website')
-            .children(
-              h.button
-                .attrs({ type: 'button', 'aria-keyshortcuts': 'ArrowLeft' })
-                .disabled(model.working)
-                .on('click', Message.SubmittedChoice({ choice: 'left' }))
-                .children(
-                  h.span('Left'),
-                  h.kbd.class('shortcut-key').attr('aria-hidden', 'true').children('←'),
-                ),
-              h.button
-                .attrs({ type: 'button', 'aria-keyshortcuts': 's' })
-                .disabled(model.working)
-                .on('click', Message.SwappedSides())
-                .children(
-                  h.span('Swap'),
-                  h.kbd.class('shortcut-key').attr('aria-hidden', 'true').children('S'),
-                ),
-              h.button
-                .attrs({ type: 'button', 'aria-keyshortcuts': 'ArrowDown' })
-                .disabled(model.working)
-                .on('click', Message.SubmittedChoice({ choice: 'skip' }))
-                .children(
-                  h.span('Skip'),
-                  h.kbd.class('shortcut-key').attr('aria-hidden', 'true').children('↓'),
-                ),
-              h.button
-                .attrs({ type: 'button', 'aria-keyshortcuts': 'ArrowRight' })
-                .disabled(model.working)
-                .on('click', Message.SubmittedChoice({ choice: 'right' }))
-                .children(
-                  h.span('Right'),
-                  h.kbd.class('shortcut-key').attr('aria-hidden', 'true').children('→'),
-                ),
-            ),
-        ),
-        h.div.class('site-status site-status-left').children(
-          h.a
-            .attrs({ href: visiblePair.left.url, target: '_blank', rel: 'noreferrer' })
-            .children(
-              visibleSideLoading.left &&
+              ),
+          )
+        }
+
+        if (pair === null) {
+          return renderState(
+            h.div
+              .class('workspace-state')
+              .children(
+                h.h1('Two available sites are needed'),
+                errorMessage !== null
+                  ? h.p.attr('role', 'alert').children(errorMessage)
+                  : h.p(
+                      collection.canUndoLastAction
+                        ? 'Undo the last action or return to the collection to add more websites.'
+                        : 'Return to the collection to add more websites.',
+                    ),
+                h.div
+                  .class('workspace-state-actions')
+                  .children(
+                    collection.canUndoLastAction &&
+                      h.button
+                        .class('workspace-control')
+                        .attrs({ type: 'button', 'aria-keyshortcuts': 'u' })
+                        .disabled(working)
+                        .on('click', Message.RequestedUndo())
+                        .children('Undo last action'),
+                    h.a
+                      .class('workspace-state-link')
+                      .attr('href', collectionHref(collection.id))
+                      .children('View collection'),
+                    h.a
+                      .class('workspace-state-link')
+                      .attr('href', rankingHref(collection.id))
+                      .children('View ranking'),
+                  ),
+              ),
+          )
+        }
+
+        const visiblePair = orientPair(pair, model.sidesSwapped)
+        const visibleSideLoading = {
+          left: !model.pairLoading && !(model.sidesSwapped ? model.rightLoaded : model.leftLoaded),
+          right: !model.pairLoading && !(model.sidesSwapped ? model.leftLoaded : model.rightLoaded),
+        }
+
+        const hintText =
+          errorMessage ??
+          (model.keyboardPaused
+            ? 'Click the divider to use keys'
+            : model.banner._tag === 'SwapAck'
+              ? 'Sides switched'
+              : model.banner._tag === 'Notice'
+                ? model.banner.text
+                : 'Drag the divider to inspect both sites')
+
+        return h.main
+          .ref(ComparisonStageRef)
+          .class('comparison-stage isolate', model.pairLoading && 'is-loading')
+          .style({ '--divider': `${model.dividerPercent}%` })
+          .attrs({ tabindex: '-1', 'data-comparison': '' })
+          .children(
+            h.div
+              .class(
+                'site-layer',
+                model.sidesSwapped ? 'site-layer-right' : 'site-layer-left',
+                !model.leftLoaded && 'is-frame-loading',
+              )
+              .children(
+                h.span.class('site-layer-spinner').attr('aria-hidden', 'true'),
+                h.iframe
+                  .key(`left-${pair.id}`)
+                  .attrs({
+                    title: `${model.sidesSwapped ? 'Right' : 'Left'}: ${pair.left.domain}`,
+                    src: pair.left.url,
+                    referrerpolicy: 'no-referrer',
+                  })
+                  .on('load', Message.LoadedFrame({ side: 'left' })),
+              ),
+            h.div
+              .class(
+                'site-layer',
+                model.sidesSwapped ? 'site-layer-left' : 'site-layer-right',
+                !model.rightLoaded && 'is-frame-loading',
+              )
+              .children(
+                h.span.class('site-layer-spinner').attr('aria-hidden', 'true'),
+                h.iframe
+                  .key(`right-${pair.id}`)
+                  .attrs({
+                    title: `${model.sidesSwapped ? 'Left' : 'Right'}: ${pair.right.domain}`,
+                    src: pair.right.url,
+                    referrerpolicy: 'no-referrer',
+                  })
+                  .on('load', Message.LoadedFrame({ side: 'right' })),
+              ),
+            h.div.class('comparison-loading').children(h.span(), h.p('Preparing comparison')),
+            h.div
+              .class('divider')
+              .attrs({ 'data-divider': '', 'aria-hidden': 'true' })
+              .on('pointerdown', ({ x }) => Message.StartedDrag({ x }), { capturePointer: true })
+              .on('pointermove', ({ x }) => Message.MovedDrag({ x }))
+              .on('pointerup', Message.EndedDrag())
+              .on('pointercancel', Message.EndedDrag())
+              .on('dblclick', Message.ResetDivider())
+              .children(h.span.class('divider-line'), h.span.class('divider-handle')),
+            h.a
+              .class('comparison-context')
+              .attr('href', collectionHref(collection.id))
+              .children(
+                h.span.attr('aria-hidden', 'true').children('←'),
+                h.span.class('comparison-context-name').children(collection.name),
                 h.span
-                  .class('site-status-spinner')
-                  .attrs({ role: 'status', 'aria-label': 'Still loading' }),
-              visiblePair.left.domain,
+                  .class('comparison-context-count')
+                  .children(countLabel(collection.comparisonCount, 'comparison')),
+              ),
+            h.div.class('comparison-dock').children(
+              h.div
+                .class('comparison-hint', errorMessage !== null && 'is-error')
+                .children(
+                  h.p.attr('role', errorMessage ? 'alert' : 'status').children(hintText),
+                  collection.canUndoLastAction &&
+                    model.banner._tag === 'Notice' &&
+                    h.button
+                      .attrs({ type: 'button', 'aria-keyshortcuts': 'u' })
+                      .disabled(working)
+                      .on('click', Message.RequestedUndo())
+                      .children(
+                        h.span('Undo'),
+                        h.kbd.class('shortcut-key').attr('aria-hidden', 'true').children('U'),
+                      ),
+                ),
+              h.div
+                .class('comparison-choices')
+                .attr('aria-label', 'Choose a website')
+                .children(
+                  h.button
+                    .attrs({ type: 'button', 'aria-keyshortcuts': 'ArrowLeft' })
+                    .disabled(working)
+                    .on('click', Message.SubmittedChoice({ choice: 'left' }))
+                    .children(
+                      h.span('Left'),
+                      h.kbd.class('shortcut-key').attr('aria-hidden', 'true').children('←'),
+                    ),
+                  h.button
+                    .attrs({ type: 'button', 'aria-keyshortcuts': 's' })
+                    .disabled(working)
+                    .on('click', Message.SwappedSides())
+                    .children(
+                      h.span('Swap'),
+                      h.kbd.class('shortcut-key').attr('aria-hidden', 'true').children('S'),
+                    ),
+                  h.button
+                    .attrs({ type: 'button', 'aria-keyshortcuts': 'ArrowDown' })
+                    .disabled(working)
+                    .on('click', Message.SubmittedChoice({ choice: 'skip' }))
+                    .children(
+                      h.span('Skip'),
+                      h.kbd.class('shortcut-key').attr('aria-hidden', 'true').children('↓'),
+                    ),
+                  h.button
+                    .attrs({ type: 'button', 'aria-keyshortcuts': 'ArrowRight' })
+                    .disabled(working)
+                    .on('click', Message.SubmittedChoice({ choice: 'right' }))
+                    .children(
+                      h.span('Right'),
+                      h.kbd.class('shortcut-key').attr('aria-hidden', 'true').children('→'),
+                    ),
+                ),
             ),
-          h.button
-            .attrs({
-              type: 'button',
-              'aria-label': `Mark ${visiblePair.left.domain} as unavailable`,
-              'aria-keyshortcuts': 'z',
-            })
-            .disabled(model.working)
-            .on('click', Message.MarkedSideUnavailable({ side: 'left' }))
-            .children(
-              h.span('Didn’t load?'),
-              h.kbd.class('shortcut-key').attr('aria-hidden', 'true').children('Z'),
+            h.div.class('site-status site-status-left').children(
+              h.a
+                .attrs({ href: visiblePair.left.url, target: '_blank', rel: 'noreferrer' })
+                .children(
+                  visibleSideLoading.left &&
+                    h.span
+                      .class('site-status-spinner')
+                      .attrs({ role: 'status', 'aria-label': 'Still loading' }),
+                  visiblePair.left.domain,
+                ),
+              h.button
+                .attrs({
+                  type: 'button',
+                  'aria-label': `Mark ${visiblePair.left.domain} as unavailable`,
+                  'aria-keyshortcuts': 'z',
+                })
+                .disabled(working)
+                .on('click', Message.MarkedSideUnavailable({ side: 'left' }))
+                .children(
+                  h.span('Didn’t load?'),
+                  h.kbd.class('shortcut-key').attr('aria-hidden', 'true').children('Z'),
+                ),
             ),
-        ),
-        h.div.class('site-status site-status-right').children(
-          h.a
-            .attrs({ href: visiblePair.right.url, target: '_blank', rel: 'noreferrer' })
-            .children(
-              visibleSideLoading.right &&
-                h.span
-                  .class('site-status-spinner')
-                  .attrs({ role: 'status', 'aria-label': 'Still loading' }),
-              visiblePair.right.domain,
+            h.div.class('site-status site-status-right').children(
+              h.a
+                .attrs({ href: visiblePair.right.url, target: '_blank', rel: 'noreferrer' })
+                .children(
+                  visibleSideLoading.right &&
+                    h.span
+                      .class('site-status-spinner')
+                      .attrs({ role: 'status', 'aria-label': 'Still loading' }),
+                  visiblePair.right.domain,
+                ),
+              h.button
+                .attrs({
+                  type: 'button',
+                  'aria-label': `Mark ${visiblePair.right.domain} as unavailable`,
+                  'aria-keyshortcuts': 'x',
+                })
+                .disabled(working)
+                .on('click', Message.MarkedSideUnavailable({ side: 'right' }))
+                .children(
+                  h.span('Didn’t load?'),
+                  h.kbd.class('shortcut-key').attr('aria-hidden', 'true').children('X'),
+                ),
             ),
-          h.button
-            .attrs({
-              type: 'button',
-              'aria-label': `Mark ${visiblePair.right.domain} as unavailable`,
-              'aria-keyshortcuts': 'x',
-            })
-            .disabled(model.working)
-            .on('click', Message.MarkedSideUnavailable({ side: 'right' }))
-            .children(
-              h.span('Didn’t load?'),
-              h.kbd.class('shortcut-key').attr('aria-hidden', 'true').children('X'),
+            h.div.class(
+              'vote-feedback',
+              model.feedbackChoice !== null && 'is-visible',
+              model.feedbackChoice !== null && `feedback-${model.feedbackChoice}`,
             ),
-        ),
-        h.div.class(
-          'vote-feedback',
-          model.feedbackChoice !== null && 'is-visible',
-          model.feedbackChoice !== null && `feedback-${model.feedbackChoice}`,
-        ),
-      )
+          )
+      },
+    })
   },
 })

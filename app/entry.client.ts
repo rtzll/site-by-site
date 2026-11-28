@@ -2,11 +2,11 @@ import type { Renderer } from '@effect/ui'
 import { BrowserRouter, HtmlHydrate } from '@effect/ui/html'
 import { Effect, Layer } from 'effect'
 
-import { LocalLibraryLive } from './data/library-service.ts'
+import { LibraryLive } from './data/library-queries.ts'
 import { App, appProps } from './root.ts'
 import { AppRoute } from './routes.ts'
 
-const appServices = Layer.mergeAll(BrowserRouter.layer({ routes: AppRoute }), LocalLibraryLive)
+const appServices = Layer.mergeAll(BrowserRouter.layer({ routes: AppRoute }), LibraryLive)
 
 function parseHydrationState(raw: string): Renderer.State | undefined {
   try {

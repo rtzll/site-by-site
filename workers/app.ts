@@ -2,7 +2,7 @@ import { Router } from '@effect/ui'
 import { HtmlServer } from '@effect/ui/html'
 import { Cause, Effect, Exit, Layer, Option, Tracer } from 'effect'
 
-import { LocalLibraryServer } from '../app/data/library-service.ts'
+import { LibraryServer } from '../app/data/library-queries.ts'
 import { App, appProps } from '../app/root.ts'
 import { AppRoute } from '../app/routes.ts'
 import developmentTemplate from '../index.html?raw'
@@ -101,9 +101,9 @@ export function handleRequest(request: Request, assets: Fetcher) {
 
     const status = notFound ? 404 : 200
     const template = yield* Effect.tryPromise(() => getDocument(url, assets))
-    const page = yield* HtmlServer.renderToHtml(App, appProps).pipe(
+    const page = yield* HtmlServer.renderToHtml(App, appProps, { budget: 0 }).pipe(
       Effect.provide(
-        Layer.mergeAll(Router.static({ routes: AppRoute, url: requestPath }), LocalLibraryServer),
+        Layer.mergeAll(Router.static({ routes: AppRoute, url: requestPath }), LibraryServer),
       ),
       Effect.withSpan('site-by-site.render', {
         attributes: { route: route._tag },

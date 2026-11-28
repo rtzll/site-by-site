@@ -67,6 +67,9 @@ describe('saved collection navigation (e2e)', () => {
     )
     await waitForServer(baseUrl)
     browser = await chromium.launch()
+    await withPage(async (page) => {
+      await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' })
+    })
   })
 
   afterAll(async () => {

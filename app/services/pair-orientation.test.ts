@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 
-import type { ComparisonPair } from '../data/local-library.ts'
+import type { ComparisonPair } from '../domain/library.ts'
 import { orientPair, translateVisibleChoice } from './pair-orientation.ts'
 
 const pair: ComparisonPair = {

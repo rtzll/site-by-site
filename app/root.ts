@@ -14,6 +14,14 @@ const Message = UiSchema.TaggedEnum({
 
 export const appProps = Effect.map(Router.currentRoute(AppRoute), (route) => ({ route }))
 
+const prefetchRoutes = Router.prefetch(AppRoute, {
+  Home: () => [Router.page(HomePage, {})],
+  Collection: ({ params }) => [Router.page(CollectionPage, { collectionId: params.collectionId })],
+  Compare: ({ params }) => [Router.page(ComparePage, { collectionId: params.collectionId })],
+  Ranking: ({ params }) => [Router.page(RankingPage, { collectionId: params.collectionId })],
+  NotFound: () => [],
+})
+
 export const App = Html.component({
   name: 'App',
   props: Schema.Struct({ route: AppRoute }),
@@ -26,6 +34,7 @@ export const App = Html.component({
   },
   subscriptions: ({ model }) => [
     Router.subscription(AppRoute, model.route, (route) => Message.ChangedRoute({ route })),
+    prefetchRoutes,
   ],
   head: ({ model: { route } }) => [
     HtmlHead.lang('en'),
