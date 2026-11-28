@@ -1,5 +1,6 @@
-import { type ChildProcess, spawn } from 'node:child_process'
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import * as net from 'node:net'
+import { join } from 'node:path'
 
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test'
@@ -55,11 +56,31 @@ async function withPage(run: (page: Page) => Promise<void>) {
 
 describe('saved collection navigation (e2e)', () => {
   beforeAll(async () => {
+    const buildEnv: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: 'production' }
+    delete buildEnv.TEST
+    delete buildEnv.VITEST
+    delete buildEnv.VITEST_POOL_ID
+    delete buildEnv.VITEST_WORKER_ID
+    execFileSync('vp', ['build'], {
+      cwd: process.cwd(),
+      env: buildEnv,
+      stdio: 'pipe',
+    })
     const port = await findOpenPort()
     baseUrl = `http://127.0.0.1:${port}`
     serverProcess = spawn(
-      'vp',
-      ['dev', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
+      join(process.cwd(), 'node_modules/.bin/wrangler'),
+      [
+        'dev',
+        '--local',
+        '--config',
+        'build/server/wrangler.json',
+        '--ip',
+        '127.0.0.1',
+        '--port',
+        String(port),
+        '--show-interactive-dev-session=false',
+      ],
       {
         cwd: process.cwd(),
         stdio: 'pipe',
@@ -67,9 +88,6 @@ describe('saved collection navigation (e2e)', () => {
     )
     await waitForServer(baseUrl)
     browser = await chromium.launch()
-    await withPage(async (page) => {
-      await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' })
-    })
   })
 
   afterAll(async () => {
@@ -77,6 +95,58 @@ describe('saved collection navigation (e2e)', () => {
     if (serverProcess && !serverProcess.killed) {
       serverProcess.kill('SIGTERM')
     }
+  })
+
+  it('serves built assets, redirects /index.html, and hydrates direct collection routes through the built Worker', async () => {
+    const indexRedirect = await fetch(`${baseUrl}/index.html`, { redirect: 'manual' })
+    expect(indexRedirect.status).toBe(301)
+    expect(indexRedirect.headers.get('location')).toBe(`${baseUrl}/`)
+
+    await withPage(async (page) => {
+      const pageErrors: string[] = []
+      const assetStatuses = new Map<string, number>()
+      page.on('pageerror', (error) => pageErrors.push(error.message))
+      page.on('response', (response) => {
+        const url = new URL(response.url())
+        if (url.origin === baseUrl && url.pathname.startsWith('/assets/')) {
+          assetStatuses.set(url.pathname, response.status())
+        }
+      })
+
+      const homeResponse = await page.goto(`${baseUrl}/`)
+      expect(homeResponse?.status()).toBe(200)
+      await page.waitForFunction(() => {
+        const button = document.querySelector<HTMLButtonElement>('.home-submit')
+        return button?.disabled === false
+      })
+      expect([...assetStatuses.keys()].some((pathname) => pathname.endsWith('.js'))).toBe(true)
+      expect([...assetStatuses.keys()].some((pathname) => pathname.endsWith('.css'))).toBe(true)
+      expect([...assetStatuses.values()].every((status) => status === 200)).toBe(true)
+      expect(pageErrors).toEqual([])
+    })
+
+    await withPage(async (page) => {
+      const pageErrors: string[] = []
+      const assetStatuses = new Map<string, number>()
+      page.on('pageerror', (error) => pageErrors.push(error.message))
+      page.on('response', (response) => {
+        const url = new URL(response.url())
+        if (url.origin === baseUrl && url.pathname.startsWith('/assets/')) {
+          assetStatuses.set(url.pathname, response.status())
+        }
+      })
+
+      const collectionResponse = await page.goto(`${baseUrl}/collections/direct-visit-smoke`)
+      expect(collectionResponse?.status()).toBe(200)
+      await page.getByRole('heading', { name: 'Collection not found' }).waitFor()
+      await page.getByRole('link', { name: 'Return home' }).click()
+      await page.waitForURL(`${baseUrl}/`)
+      await page.getByRole('heading', { name: 'Compare websites side by side.' }).waitFor()
+      expect([...assetStatuses.keys()].some((pathname) => pathname.endsWith('.js'))).toBe(true)
+      expect([...assetStatuses.keys()].some((pathname) => pathname.endsWith('.css'))).toBe(true)
+      expect([...assetStatuses.values()].every((status) => status === 200)).toBe(true)
+      expect(pageErrors).toEqual([])
+    })
   })
 
   it('preserves the complete local comparison flow and responsive UI contract', async () => {

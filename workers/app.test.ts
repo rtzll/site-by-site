@@ -55,6 +55,14 @@ describe('worker SSR routes', () => {
     }
   })
 
+  it('redirects /index.html permanently to /', async () => {
+    const response = await Effect.runPromise(
+      handleRequest(new Request(new URL('/index.html', origin)), assets),
+    )
+    expect(response.status).toBe(301)
+    expect(response.headers.get('location')).toBe(`${origin}/`)
+  })
+
   it('returns 404 for unknown routes', async () => {
     const response = await Effect.runPromise(
       handleRequest(new Request(new URL('/missing-page', origin)), assets),
