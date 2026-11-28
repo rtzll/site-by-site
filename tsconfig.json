@@ -1,19 +1,20 @@
 {
+  "include": ["**/*.ts"],
+  "exclude": ["build", "dist", "node_modules"],
   "compilerOptions": {
-    "strict": true,
-    "lib": ["ES2024", "DOM", "DOM.Iterable"],
-    "types": ["node"],
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
-    "target": "ESNext",
     "allowImportingTsExtensions": true,
-    "rewriteRelativeImportExtensions": true,
-    "verbatimModuleSyntax": true,
+    "lib": ["DOM", "DOM.Iterable", "ES2024"],
+    "types": ["@cloudflare/vitest-plugin/types", "@cloudflare/workers-types", "vite/client"],
     "isolatedModules": true,
+    "esModuleInterop": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "resolveJsonModule": true,
+    "target": "ES2024",
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
     "skipLibCheck": true,
-    "jsx": "react-jsx",
-    "jsxImportSource": "remix/component",
+    "forceConsistentCasingInFileNames": true,
     "noEmit": true
-  },
-  "exclude": ["dist"]
+  }
 }

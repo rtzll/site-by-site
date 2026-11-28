@@ -37,7 +37,7 @@ export interface WebsiteRecord {
   updatedAt: number
 }
 
-export interface ComparisonWebsite {
+interface ComparisonWebsite {
   id: string
   url: string
   domain: string
@@ -50,13 +50,13 @@ export interface ComparisonPair {
   right: ComparisonWebsite
 }
 
-export interface LibraryBackupCurrentPair {
+interface LibraryBackupCurrentPair {
   id: string
   leftWebsiteId: string
   rightWebsiteId: string
 }
 
-export interface LibraryBackupCollection {
+interface LibraryBackupCollection {
   id: string
   name: string
   sourceType: SourceType
@@ -65,7 +65,7 @@ export interface LibraryBackupCollection {
   updatedAt: number
 }
 
-export interface LibraryBackupComparison {
+interface LibraryBackupComparison {
   id: string
   collectionId: string
   pairKey: string
@@ -169,23 +169,29 @@ interface LocalLibraryOptions {
 const defaultDatabaseName = 'site-by-site'
 
 export async function openLocalLibrary(options: LocalLibraryOptions = {}): Promise<LocalLibrary> {
-  let database = await openDB<SiteBySiteDatabase>(options.databaseName ?? defaultDatabaseName, 1, {
-    upgrade(db) {
-      let collections = db.createObjectStore('collections', { keyPath: 'id' })
-      collections.createIndex('by-updated-at', 'updatedAt')
+  const database = await openDB<SiteBySiteDatabase>(
+    options.databaseName ?? defaultDatabaseName,
+    1,
+    {
+      upgrade(db) {
+        let collections = db.createObjectStore('collections', { keyPath: 'id' })
+        collections.createIndex('by-updated-at', 'updatedAt')
 
-      let websites = db.createObjectStore('websites', { keyPath: 'id' })
-      websites.createIndex('by-collection', 'collectionId')
-      websites.createIndex('by-collection-url', ['collectionId', 'normalizedUrl'], { unique: true })
+        let websites = db.createObjectStore('websites', { keyPath: 'id' })
+        websites.createIndex('by-collection', 'collectionId')
+        websites.createIndex('by-collection-url', ['collectionId', 'normalizedUrl'], {
+          unique: true,
+        })
 
-      let comparisons = db.createObjectStore('comparisons', { keyPath: 'id' })
-      comparisons.createIndex('by-collection', 'collectionId')
-      comparisons.createIndex('by-collection-created-at', ['collectionId', 'createdAt'])
+        let comparisons = db.createObjectStore('comparisons', { keyPath: 'id' })
+        comparisons.createIndex('by-collection', 'collectionId')
+        comparisons.createIndex('by-collection-created-at', ['collectionId', 'createdAt'])
+      },
+      blocking() {
+        database.close()
+      },
     },
-    blocking() {
-      database.close()
-    },
-  })
+  )
 
   return new IndexedDbLocalLibrary(
     database,
@@ -208,10 +214,10 @@ class IndexedDbLocalLibrary implements LocalLibrary {
     sourceType: SourceType
     websites: ImportedUrl[]
   }): Promise<CollectionSummary> {
-    let id = this.createId()
-    let timestamp = this.now()
-    let uniqueWebsites = uniqueByUrl(input.websites)
-    let collection: CollectionRecord = {
+    const id = this.createId()
+    const timestamp = this.now()
+    const uniqueWebsites = uniqueByUrl(input.websites)
+    const collection: CollectionRecord = {
       id,
       name: await this.collectionName(input.name),
       sourceType: input.sourceType,
@@ -220,7 +226,7 @@ class IndexedDbLocalLibrary implements LocalLibrary {
       createdAt: timestamp,
       updatedAt: timestamp,
     }
-    let transaction = this.database.transaction(['collections', 'websites'], 'readwrite')
+    const transaction = this.database.transaction(['collections', 'websites'], 'readwrite')
     await transaction.objectStore('collections').add(collection)
     await Promise.all(
       uniqueWebsites.map((website) =>
@@ -235,19 +241,20 @@ class IndexedDbLocalLibrary implements LocalLibrary {
     collectionId: string,
     websites: ImportedUrl[],
   ): Promise<CollectionSummary | null> {
-    let transaction = this.database.transaction(['collections', 'websites'], 'readwrite')
-    let collection = await transaction.objectStore('collections').get(collectionId)
+    const transaction = this.database.transaction(['collections', 'websites'], 'readwrite')
+    const collection = await transaction.objectStore('collections').get(collectionId)
     if (!collection) {
       return null
     }
 
-    let timestamp = this.now()
-    let websiteStore = transaction.objectStore('websites')
-    let urlIndex = websiteStore.index('by-collection-url')
-    for (let website of uniqueByUrl(websites)) {
-      let existing = await urlIndex.getKey([collectionId, website.normalizedUrl])
-      if (!existing)
+    const timestamp = this.now()
+    const websiteStore = transaction.objectStore('websites')
+    const urlIndex = websiteStore.index('by-collection-url')
+    for (const website of uniqueByUrl(websites)) {
+      const existing = await urlIndex.getKey([collectionId, website.normalizedUrl])
+      if (!existing) {
         await websiteStore.add(newWebsite(collectionId, website, timestamp, this.createId))
+      }
     }
     collection.updatedAt = timestamp
     await transaction.objectStore('collections').put(collection)
@@ -256,9 +263,11 @@ class IndexedDbLocalLibrary implements LocalLibrary {
   }
 
   async renameCollection(collectionId: string, name: string): Promise<CollectionSummary | null> {
-    let collection = await this.database.get('collections', collectionId)
-    let trimmedName = name.trim().slice(0, 80)
-    if (!collection || !trimmedName) return null
+    const collection = await this.database.get('collections', collectionId)
+    const trimmedName = name.trim().slice(0, 80)
+    if (!collection || !trimmedName) {
+      return null
+    }
     collection.name = trimmedName
     collection.updatedAt = this.now()
     await this.database.put('collections', collection)
@@ -266,7 +275,7 @@ class IndexedDbLocalLibrary implements LocalLibrary {
   }
 
   async listCollections(): Promise<CollectionSummary[]> {
-    let collections = await this.database.getAll('collections')
+    const collections = await this.database.getAll('collections')
     return Promise.all(
       collections
         .toSorted((left, right) => right.updatedAt - left.updatedAt)
@@ -275,24 +284,24 @@ class IndexedDbLocalLibrary implements LocalLibrary {
   }
 
   async getCollection(collectionId: string): Promise<CollectionSummary | null> {
-    let collection = await this.database.get('collections', collectionId)
+    const collection = await this.database.get('collections', collectionId)
     return collection ? this.summarize(collection) : null
   }
 
   async getNextPair(collectionId: string): Promise<ComparisonPair | null> {
-    let transaction = this.database.transaction(
+    const transaction = this.database.transaction(
       ['collections', 'websites', 'comparisons'],
       'readwrite',
     )
-    let collectionStore = transaction.objectStore('collections')
-    let websiteStore = transaction.objectStore('websites')
-    let collection = await collectionStore.get(collectionId)
+    const collectionStore = transaction.objectStore('collections')
+    const websiteStore = transaction.objectStore('websites')
+    const collection = await collectionStore.get(collectionId)
     if (!collection) {
       return null
     }
 
     if (collection.currentPair) {
-      let pair = await hydratePair(collection.currentPair, websiteStore)
+      const pair = await hydratePair(collection.currentPair, websiteStore)
       if (pair) {
         await transaction.done
         return pair
@@ -300,20 +309,20 @@ class IndexedDbLocalLibrary implements LocalLibrary {
       collection.currentPair = null
     }
 
-    let websites = (await websiteStore.index('by-collection').getAll(collectionId)).filter(
+    const websites = (await websiteStore.index('by-collection').getAll(collectionId)).filter(
       (website) => website.status === 'ready',
     )
-    let comparisons = await transaction
+    const comparisons = await transaction
       .objectStore('comparisons')
       .index('by-collection')
       .getAll(collectionId)
-    let recentPairKeys = new Set(
+    const recentPairKeys = new Set(
       comparisons
         .toSorted((left, right) => right.createdAt - left.createdAt)
         .slice(0, 12)
         .map((comparison) => comparison.pairKey),
     )
-    let selected = selectPair(websites, recentPairKeys, this.random)
+    const selected = selectPair(websites, recentPairKeys, this.random)
     if (!selected) {
       await collectionStore.put(collection)
       await transaction.done
@@ -327,7 +336,7 @@ class IndexedDbLocalLibrary implements LocalLibrary {
     }
     collection.updatedAt = this.now()
     await collectionStore.put(collection)
-    let pair = await hydratePair(collection.currentPair, websiteStore)
+    const pair = await hydratePair(collection.currentPair, websiteStore)
     await transaction.done
     return pair
   }
@@ -337,34 +346,34 @@ class IndexedDbLocalLibrary implements LocalLibrary {
     pairId: string
     choice: VoteChoice
   }): Promise<void> {
-    let transaction = this.database.transaction(
+    const transaction = this.database.transaction(
       ['collections', 'websites', 'comparisons'],
       'readwrite',
     )
-    let collectionStore = transaction.objectStore('collections')
-    let websiteStore = transaction.objectStore('websites')
-    let collection = await collectionStore.get(input.collectionId)
+    const collectionStore = transaction.objectStore('collections')
+    const websiteStore = transaction.objectStore('websites')
+    const collection = await collectionStore.get(input.collectionId)
     if (!collection?.currentPair || collection.currentPair.id !== input.pairId) {
       throw new Error('This comparison is no longer current.')
     }
 
-    let left = await websiteStore.get(collection.currentPair.leftWebsiteId)
-    let right = await websiteStore.get(collection.currentPair.rightWebsiteId)
+    const left = await websiteStore.get(collection.currentPair.leftWebsiteId)
+    const right = await websiteStore.get(collection.currentPair.rightWebsiteId)
     if (!left || !right) {
       throw new Error('A website in this comparison no longer exists.')
     }
 
-    let pair = { ...collection.currentPair }
-    let websiteSnapshots: [WebsiteRecord, WebsiteRecord] = [{ ...left }, { ...right }]
+    const pair = { ...collection.currentPair }
+    const websiteSnapshots: [WebsiteRecord, WebsiteRecord] = [{ ...left }, { ...right }]
 
     let winnerWebsiteId: string | null = null
     if (input.choice === 'skip') {
       left.skips++
       right.skips++
     } else {
-      let winner = input.choice === 'left' ? left : right
-      let loser = input.choice === 'left' ? right : left
-      let ratings = updateElo(winner.rating, loser.rating, winner.comparisons, loser.comparisons)
+      const winner = input.choice === 'left' ? left : right
+      const loser = input.choice === 'left' ? right : left
+      const ratings = updateElo(winner.rating, loser.rating, winner.comparisons, loser.comparisons)
       winner.rating = ratings.winner
       loser.rating = ratings.loser
       winner.wins++
@@ -372,13 +381,13 @@ class IndexedDbLocalLibrary implements LocalLibrary {
       winnerWebsiteId = winner.id
     }
 
-    let timestamp = this.now()
+    const timestamp = this.now()
     left.comparisons++
     right.comparisons++
     left.updatedAt = timestamp
     right.updatedAt = timestamp
     await Promise.all([websiteStore.put(left), websiteStore.put(right)])
-    let comparisonId = this.createId()
+    const comparisonId = this.createId()
     await transaction.objectStore('comparisons').add({
       id: comparisonId,
       collectionId: collection.id,
@@ -406,11 +415,11 @@ class IndexedDbLocalLibrary implements LocalLibrary {
     pairId: string
     websiteId: string
   }): Promise<ComparisonPair | null> {
-    let transaction = this.database.transaction(['collections', 'websites'], 'readwrite')
-    let collectionStore = transaction.objectStore('collections')
-    let websiteStore = transaction.objectStore('websites')
-    let collection = await collectionStore.get(input.collectionId)
-    let website = await websiteStore.get(input.websiteId)
+    const transaction = this.database.transaction(['collections', 'websites'], 'readwrite')
+    const collectionStore = transaction.objectStore('collections')
+    const websiteStore = transaction.objectStore('websites')
+    const collection = await collectionStore.get(input.collectionId)
+    const website = await websiteStore.get(input.websiteId)
     if (!collection || !website || website.collectionId !== collection.id) {
       return null
     }
@@ -425,9 +434,9 @@ class IndexedDbLocalLibrary implements LocalLibrary {
       throw new Error('That website is not part of the current comparison.')
     }
 
-    let timestamp = this.now()
-    let pair = { ...collection.currentPair }
-    let websiteSnapshot = { ...website }
+    const timestamp = this.now()
+    const pair = { ...collection.currentPair }
+    const websiteSnapshot = { ...website }
     website.status = 'unavailable'
     website.updatedAt = timestamp
     collection.currentPair = null
@@ -443,36 +452,40 @@ class IndexedDbLocalLibrary implements LocalLibrary {
   }
 
   async undoLastAction(collectionId: string): Promise<ComparisonPair | null> {
-    let transaction = this.database.transaction(
+    const transaction = this.database.transaction(
       ['collections', 'websites', 'comparisons'],
       'readwrite',
     )
-    let collectionStore = transaction.objectStore('collections')
-    let websiteStore = transaction.objectStore('websites')
-    let comparisonStore = transaction.objectStore('comparisons')
-    let collection = await collectionStore.get(collectionId)
-    let action = collection?.lastComparisonAction
+    const collectionStore = transaction.objectStore('collections')
+    const websiteStore = transaction.objectStore('websites')
+    const comparisonStore = transaction.objectStore('comparisons')
+    const collection = await collectionStore.get(collectionId)
+    const action = collection?.lastComparisonAction
     if (!collection || !action) {
       await transaction.done
       return null
     }
 
     await Promise.all(action.websites.map((website) => websiteStore.put(website)))
-    if (action.kind === 'choice') await comparisonStore.delete(action.comparisonId)
+    if (action.kind === 'choice') {
+      await comparisonStore.delete(action.comparisonId)
+    }
 
     collection.currentPair = action.pair
     collection.lastComparisonAction = null
     collection.updatedAt = this.now()
     await collectionStore.put(collection)
-    let pair = await hydratePair(action.pair, websiteStore)
+    const pair = await hydratePair(action.pair, websiteStore)
     await transaction.done
     return pair
   }
 
   async getRanking(collectionId: string): Promise<WebsiteRecord[]> {
-    let websites = await this.database.getAllFromIndex('websites', 'by-collection', collectionId)
+    const websites = await this.database.getAllFromIndex('websites', 'by-collection', collectionId)
     return websites.toSorted((left, right) => {
-      if (left.status !== right.status) return left.status === 'ready' ? -1 : 1
+      if (left.status !== right.status) {
+        return left.status === 'ready' ? -1 : 1
+      }
       return (
         right.rating - left.rating ||
         right.wins - left.wins ||
@@ -483,8 +496,8 @@ class IndexedDbLocalLibrary implements LocalLibrary {
   }
 
   async exportData(): Promise<LocalLibraryExport> {
-    let transaction = this.database.transaction(['collections', 'websites', 'comparisons'])
-    let [collections, websites, comparisons] = await Promise.all([
+    const transaction = this.database.transaction(['collections', 'websites', 'comparisons'])
+    const [collections, websites, comparisons] = await Promise.all([
       transaction.objectStore('collections').getAll(),
       transaction.objectStore('websites').getAll(),
       transaction.objectStore('comparisons').getAll(),
@@ -503,15 +516,15 @@ class IndexedDbLocalLibrary implements LocalLibrary {
   }
 
   async restoreData(value: unknown): Promise<RestoreSummary> {
-    let backup = parseLocalLibraryExport(value)
-    let transaction = this.database.transaction(
+    const backup = parseLocalLibraryExport(value)
+    const transaction = this.database.transaction(
       ['collections', 'websites', 'comparisons'],
       'readwrite',
     )
-    let collectionStore = transaction.objectStore('collections')
-    let websiteStore = transaction.objectStore('websites')
-    let comparisonStore = transaction.objectStore('comparisons')
-    let operations: Promise<unknown>[] = [
+    const collectionStore = transaction.objectStore('collections')
+    const websiteStore = transaction.objectStore('websites')
+    const comparisonStore = transaction.objectStore('comparisons')
+    const operations: Promise<unknown>[] = [
       collectionStore.clear(),
       websiteStore.clear(),
       comparisonStore.clear(),
@@ -534,13 +547,13 @@ class IndexedDbLocalLibrary implements LocalLibrary {
   }
 
   private async summarize(collection: CollectionRecord): Promise<CollectionSummary> {
-    let transaction = this.database.transaction(['websites', 'comparisons'])
-    let [websites, comparisonCount] = await Promise.all([
+    const transaction = this.database.transaction(['websites', 'comparisons'])
+    const [websites, comparisonCount] = await Promise.all([
       transaction.objectStore('websites').index('by-collection').getAll(collection.id),
       transaction.objectStore('comparisons').index('by-collection').count(collection.id),
     ])
     await transaction.done
-    let availableCount = websites.filter((website) => website.status === 'ready').length
+    const availableCount = websites.filter((website) => website.status === 'ready').length
     return {
       id: collection.id,
       name: collection.name,
@@ -556,13 +569,19 @@ class IndexedDbLocalLibrary implements LocalLibrary {
   }
 
   private async collectionName(requestedName: string | undefined): Promise<string> {
-    let trimmedName = requestedName?.trim().slice(0, 80)
-    if (trimmedName) return trimmedName
-    let collections = await this.database.getAll('collections')
-    let names = new Set(collections.map((collection) => collection.name))
-    if (!names.has('Untitled collection')) return 'Untitled collection'
+    const trimmedName = requestedName?.trim().slice(0, 80)
+    if (trimmedName) {
+      return trimmedName
+    }
+    const collections = await this.database.getAll('collections')
+    const names = new Set(collections.map((collection) => collection.name))
+    if (!names.has('Untitled collection')) {
+      return 'Untitled collection'
+    }
     let index = 2
-    while (names.has(`Untitled collection ${index}`)) index++
+    while (names.has(`Untitled collection ${index}`)) {
+      index++
+    }
     return `Untitled collection ${index}`
   }
 }
@@ -571,8 +590,12 @@ export function parseLocalLibraryExport(value: unknown): LocalLibraryExport {
   if (!isRecord(value) || value.format !== 'site-by-site-library') {
     throw new Error('This is not a Site by Site backup.')
   }
-  if (typeof value.version !== 'number') throw damagedBackup()
-  if (value.version !== 1) throw new Error('This backup version is not supported.')
+  if (typeof value.version !== 'number') {
+    throw damagedBackup()
+  }
+  if (value.version !== 1) {
+    throw new Error('This backup version is not supported.')
+  }
   if (
     typeof value.exportedAt !== 'string' ||
     !Number.isFinite(Date.parse(value.exportedAt)) ||
@@ -583,9 +606,9 @@ export function parseLocalLibraryExport(value: unknown): LocalLibraryExport {
     throw damagedBackup()
   }
 
-  let collections = value.collections.map(parseBackupCollection)
-  let websites = value.websites.map(parseBackupWebsite)
-  let comparisons = value.comparisons.map(parseBackupComparison)
+  const collections = value.collections.map(parseBackupCollection)
+  const websites = value.websites.map(parseBackupWebsite)
+  const comparisons = value.comparisons.map(parseBackupComparison)
   validateBackupReferences(collections, websites, comparisons)
 
   return {
@@ -599,17 +622,21 @@ export function parseLocalLibraryExport(value: unknown): LocalLibraryExport {
 }
 
 function parseBackupCollection(value: unknown): LibraryBackupCollection {
-  if (!isRecord(value)) throw damagedBackup()
-  let id = backupString(value.id)
-  let name = backupString(value.name, 80)
-  let sourceType = value.sourceType
+  if (!isRecord(value)) {
+    throw damagedBackup()
+  }
+  const id = backupString(value.id)
+  const name = backupString(value.name, 80)
+  const sourceType = value.sourceType
   if (sourceType !== 'bookmarks' && sourceType !== 'paste' && sourceType !== 'demo') {
     throw damagedBackup()
   }
 
   let currentPair: LibraryBackupCurrentPair | null = null
   if (value.currentPair !== null) {
-    if (!isRecord(value.currentPair)) throw damagedBackup()
+    if (!isRecord(value.currentPair)) {
+      throw damagedBackup()
+    }
     currentPair = {
       id: backupString(value.currentPair.id),
       leftWebsiteId: backupString(value.currentPair.leftWebsiteId),
@@ -617,20 +644,28 @@ function parseBackupCollection(value: unknown): LibraryBackupCollection {
     }
   }
 
-  let createdAt = backupInteger(value.createdAt)
-  let updatedAt = backupInteger(value.updatedAt)
-  if (updatedAt < createdAt) throw damagedBackup()
+  const createdAt = backupInteger(value.createdAt)
+  const updatedAt = backupInteger(value.updatedAt)
+  if (updatedAt < createdAt) {
+    throw damagedBackup()
+  }
   return { id, name, sourceType, currentPair, createdAt, updatedAt }
 }
 
 function parseBackupWebsite(value: unknown): WebsiteRecord {
-  if (!isRecord(value)) throw damagedBackup()
-  let status = value.status
-  if (status !== 'ready' && status !== 'unavailable') throw damagedBackup()
-  let title = value.title
-  if (title !== null && typeof title !== 'string') throw damagedBackup()
+  if (!isRecord(value)) {
+    throw damagedBackup()
+  }
+  const status = value.status
+  if (status !== 'ready' && status !== 'unavailable') {
+    throw damagedBackup()
+  }
+  const title = value.title
+  if (title !== null && typeof title !== 'string') {
+    throw damagedBackup()
+  }
 
-  let website: WebsiteRecord = {
+  const website: WebsiteRecord = {
     id: backupString(value.id),
     collectionId: backupString(value.collectionId),
     inputUrl: backupString(value.inputUrl),
@@ -646,8 +681,8 @@ function parseBackupWebsite(value: unknown): WebsiteRecord {
     createdAt: backupInteger(value.createdAt),
     updatedAt: backupInteger(value.updatedAt),
   }
-  let normalizedStoredUrl = normalizeUrl(website.normalizedUrl)
-  let normalizedInputUrl = normalizeUrl(website.inputUrl)
+  const normalizedStoredUrl = normalizeUrl(website.normalizedUrl)
+  const normalizedInputUrl = normalizeUrl(website.inputUrl)
   if (
     !normalizedStoredUrl ||
     !normalizedInputUrl ||
@@ -663,11 +698,17 @@ function parseBackupWebsite(value: unknown): WebsiteRecord {
 }
 
 function parseBackupComparison(value: unknown): LibraryBackupComparison {
-  if (!isRecord(value)) throw damagedBackup()
-  let choice = value.choice
-  if (choice !== 'left' && choice !== 'right' && choice !== 'skip') throw damagedBackup()
-  let winnerWebsiteId = value.winnerWebsiteId
-  if (winnerWebsiteId !== null && typeof winnerWebsiteId !== 'string') throw damagedBackup()
+  if (!isRecord(value)) {
+    throw damagedBackup()
+  }
+  const choice = value.choice
+  if (choice !== 'left' && choice !== 'right' && choice !== 'skip') {
+    throw damagedBackup()
+  }
+  const winnerWebsiteId = value.winnerWebsiteId
+  if (winnerWebsiteId !== null && typeof winnerWebsiteId !== 'string') {
+    throw damagedBackup()
+  }
 
   return {
     id: backupString(value.id),
@@ -686,22 +727,28 @@ function validateBackupReferences(
   websites: WebsiteRecord[],
   comparisons: LibraryBackupComparison[],
 ) {
-  let collectionIds = uniqueRecordMap(collections)
-  let websiteIds = uniqueRecordMap(websites)
+  const collectionIds = uniqueRecordMap(collections)
+  const websiteIds = uniqueRecordMap(websites)
   uniqueRecordMap(comparisons)
-  let collectionUrls = new Set<string>()
+  const collectionUrls = new Set<string>()
 
-  for (let website of websites) {
-    if (!collectionIds.has(website.collectionId)) throw damagedBackup()
-    let collectionUrl = `${website.collectionId}\u0000${website.normalizedUrl}`
-    if (collectionUrls.has(collectionUrl)) throw damagedBackup()
+  for (const website of websites) {
+    if (!collectionIds.has(website.collectionId)) {
+      throw damagedBackup()
+    }
+    const collectionUrl = `${website.collectionId}\u0000${website.normalizedUrl}`
+    if (collectionUrls.has(collectionUrl)) {
+      throw damagedBackup()
+    }
     collectionUrls.add(collectionUrl)
   }
 
-  for (let collection of collections) {
-    if (!collection.currentPair) continue
-    let left = websiteIds.get(collection.currentPair.leftWebsiteId)
-    let right = websiteIds.get(collection.currentPair.rightWebsiteId)
+  for (const collection of collections) {
+    if (!collection.currentPair) {
+      continue
+    }
+    const left = websiteIds.get(collection.currentPair.leftWebsiteId)
+    const right = websiteIds.get(collection.currentPair.rightWebsiteId)
     if (
       !left ||
       !right ||
@@ -715,13 +762,13 @@ function validateBackupReferences(
     }
   }
 
-  let aggregateByWebsite = new Map(
+  const aggregateByWebsite = new Map(
     websites.map((website) => [website.id, { comparisons: 0, wins: 0, losses: 0, skips: 0 }]),
   )
-  for (let comparison of comparisons) {
-    let left = websiteIds.get(comparison.leftWebsiteId)
-    let right = websiteIds.get(comparison.rightWebsiteId)
-    let expectedWinner =
+  for (const comparison of comparisons) {
+    const left = websiteIds.get(comparison.leftWebsiteId)
+    const right = websiteIds.get(comparison.rightWebsiteId)
+    const expectedWinner =
       comparison.choice === 'left'
         ? comparison.leftWebsiteId
         : comparison.choice === 'right'
@@ -740,8 +787,8 @@ function validateBackupReferences(
       throw damagedBackup()
     }
 
-    let leftAggregate = aggregateByWebsite.get(left.id)!
-    let rightAggregate = aggregateByWebsite.get(right.id)!
+    const leftAggregate = aggregateByWebsite.get(left.id)!
+    const rightAggregate = aggregateByWebsite.get(right.id)!
     leftAggregate.comparisons++
     rightAggregate.comparisons++
     if (comparison.choice === 'skip') {
@@ -756,8 +803,8 @@ function validateBackupReferences(
     }
   }
 
-  for (let website of websites) {
-    let aggregate = aggregateByWebsite.get(website.id)!
+  for (const website of websites) {
+    const aggregate = aggregateByWebsite.get(website.id)!
     if (
       website.comparisons !== aggregate.comparisons ||
       website.wins !== aggregate.wins ||
@@ -770,9 +817,11 @@ function validateBackupReferences(
 }
 
 function uniqueRecordMap<RecordType extends { id: string }>(records: RecordType[]) {
-  let recordMap = new Map<string, RecordType>()
-  for (let record of records) {
-    if (recordMap.has(record.id)) throw damagedBackup()
+  const recordMap = new Map<string, RecordType>()
+  for (const record of records) {
+    if (recordMap.has(record.id)) {
+      throw damagedBackup()
+    }
     recordMap.set(record.id, record)
   }
   return recordMap
@@ -791,13 +840,17 @@ function backupString(value: unknown, maxLength?: number): string {
 }
 
 function backupNumber(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) throw damagedBackup()
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw damagedBackup()
+  }
   return value
 }
 
 function backupInteger(value: unknown): number {
-  let number = backupNumber(value)
-  if (!Number.isSafeInteger(number) || number < 0) throw damagedBackup()
+  const number = backupNumber(value)
+  if (!Number.isSafeInteger(number) || number < 0) {
+    throw damagedBackup()
+  }
   return number
 }
 
@@ -841,11 +894,13 @@ async function hydratePair(
   pair: CurrentPair,
   websiteStore: { get(key: string): Promise<WebsiteRecord | undefined> },
 ): Promise<ComparisonPair | null> {
-  let [left, right] = await Promise.all([
+  const [left, right] = await Promise.all([
     websiteStore.get(pair.leftWebsiteId),
     websiteStore.get(pair.rightWebsiteId),
   ])
-  if (!left || !right || left.status !== 'ready' || right.status !== 'ready') return null
+  if (!left || !right || left.status !== 'ready' || right.status !== 'ready') {
+    return null
+  }
   return {
     id: pair.id,
     left: comparisonWebsite(left),

@@ -1,16 +1,14 @@
 import 'fake-indexeddb/auto'
-
-import * as assert from 'remix/assert'
-import { describe, it } from 'remix/test'
+import { describe, expect, it } from 'vite-plus/test'
 
 import { openLocalLibrary } from './local-library.ts'
 
 describe('LocalLibrary', () => {
   it('creates a persistent collection without requiring a name', async () => {
-    let databaseName = `site-by-site-test-${crypto.randomUUID()}`
-    let library = await openLocalLibrary({ databaseName, random: () => 0 })
+    const databaseName = `site-by-site-test-${crypto.randomUUID()}`
+    const library = await openLocalLibrary({ databaseName, random: () => 0 })
 
-    let collection = await library.createCollection({
+    const collection = await library.createCollection({
       sourceType: 'paste',
       websites: [
         { inputUrl: 'example.com', normalizedUrl: 'https://example.com/', domain: 'example.com' },
@@ -19,23 +17,27 @@ describe('LocalLibrary', () => {
           normalizedUrl: 'https://example.com/',
           domain: 'example.com',
         },
-        { inputUrl: 'https://remix.run', normalizedUrl: 'https://remix.run/', domain: 'remix.run' },
+        {
+          inputUrl: 'https://effect.website',
+          normalizedUrl: 'https://effect.website/',
+          domain: 'effect.website',
+        },
       ],
     })
 
-    assert.equal(collection.name, 'Untitled collection')
-    assert.equal(collection.websiteCount, 2)
+    expect(collection.name).toBe('Untitled collection')
+    expect(collection.websiteCount).toBe(2)
 
-    let reopened = await openLocalLibrary({ databaseName, random: () => 0 })
-    assert.deepEqual(await reopened.getCollection(collection.id), collection)
+    const reopened = await openLocalLibrary({ databaseName, random: () => 0 })
+    expect(await reopened.getCollection(collection.id)).toEqual(collection)
   })
 
   it('keeps the current pair across reads and records a choice atomically', async () => {
-    let library = await openLocalLibrary({
+    const library = await openLocalLibrary({
       databaseName: `site-by-site-test-${crypto.randomUUID()}`,
       random: () => 0,
     })
-    let collection = await library.createCollection({
+    const collection = await library.createCollection({
       name: 'References',
       sourceType: 'paste',
       websites: [
@@ -45,37 +47,37 @@ describe('LocalLibrary', () => {
       ],
     })
 
-    let pair = await library.getNextPair(collection.id)
-    assert.ok(pair)
-    assert.deepEqual(await library.getNextPair(collection.id), pair)
+    const pair = await library.getNextPair(collection.id)
+    expect(pair).not.toBeNull()
+    expect(await library.getNextPair(collection.id)).toEqual(pair)
 
     await library.recordChoice({ collectionId: collection.id, pairId: pair!.id, choice: 'left' })
 
-    let ranking = await library.getRanking(collection.id)
-    assert.deepEqual(pickRankingFields(ranking[0]!), {
-      id: pair.left.id,
+    const ranking = await library.getRanking(collection.id)
+    expect(pickRankingFields(ranking[0]!)).toEqual({
+      id: pair!.left.id,
       rating: 1020,
       wins: 1,
       losses: 0,
       comparisons: 1,
     })
-    assert.deepEqual(pickRankingFields(ranking.find((site) => site.id === pair.right.id)!), {
-      id: pair.right.id,
+    expect(pickRankingFields(ranking.find((site) => site.id === pair!.right.id)!)).toEqual({
+      id: pair!.right.id,
       rating: 980,
       wins: 0,
       losses: 1,
       comparisons: 1,
     })
-    assert.equal((await library.getCollection(collection.id))?.comparisonCount, 1)
-    assert.notEqual((await library.getNextPair(collection.id))?.id, pair.id)
+    expect((await library.getCollection(collection.id))?.comparisonCount).toBe(1)
+    expect((await library.getNextPair(collection.id))?.id).not.toBe(pair!.id)
   })
 
   it('marks a failed site locally and excludes it from later pairs', async () => {
-    let library = await openLocalLibrary({
+    const library = await openLocalLibrary({
       databaseName: `site-by-site-test-${crypto.randomUUID()}`,
       random: () => 0,
     })
-    let collection = await library.createCollection({
+    const collection = await library.createCollection({
       sourceType: 'paste',
       websites: [
         { inputUrl: 'https://a.test', normalizedUrl: 'https://a.test/', domain: 'a.test' },
@@ -83,28 +85,28 @@ describe('LocalLibrary', () => {
         { inputUrl: 'https://c.test', normalizedUrl: 'https://c.test/', domain: 'c.test' },
       ],
     })
-    let pair = await library.getNextPair(collection.id)
+    const pair = await library.getNextPair(collection.id)
+    expect(pair).not.toBeNull()
 
-    let replacement = await library.markSiteUnavailable({
+    const replacement = await library.markSiteUnavailable({
       collectionId: collection.id,
       pairId: pair!.id,
       websiteId: pair!.left.id,
     })
 
-    assert.ok(pair)
-    assert.ok(replacement)
-    assert.ok(![replacement.left.id, replacement.right.id].includes(pair.left.id))
-    let summary = await library.getCollection(collection.id)
-    assert.equal(summary?.availableCount, 2)
-    assert.equal(summary?.unavailableCount, 1)
+    expect(replacement).not.toBeNull()
+    expect([replacement!.left.id, replacement!.right.id]).not.toContain(pair!.left.id)
+    const summary = await library.getCollection(collection.id)
+    expect(summary?.availableCount).toBe(2)
+    expect(summary?.unavailableCount).toBe(1)
   })
 
   it('only marks a website from the current pair unavailable', async () => {
-    let library = await openLocalLibrary({
+    const library = await openLocalLibrary({
       databaseName: `site-by-site-test-${crypto.randomUUID()}`,
       random: () => 0,
     })
-    let collection = await library.createCollection({
+    const collection = await library.createCollection({
       sourceType: 'paste',
       websites: [
         { inputUrl: 'https://a.test', normalizedUrl: 'https://a.test/', domain: 'a.test' },
@@ -112,37 +114,35 @@ describe('LocalLibrary', () => {
         { inputUrl: 'https://c.test', normalizedUrl: 'https://c.test/', domain: 'c.test' },
       ],
     })
-    let pair = await library.getNextPair(collection.id)
-    assert.ok(pair)
-    let outsideSite = (await library.getRanking(collection.id)).find(
-      (site) => ![pair.left.id, pair.right.id].includes(site.id),
+    const pair = await library.getNextPair(collection.id)
+    expect(pair).not.toBeNull()
+    const outsideSite = (await library.getRanking(collection.id)).find(
+      (site) => ![pair!.left.id, pair!.right.id].includes(site.id),
     )
-    assert.ok(outsideSite)
+    expect(outsideSite).toBeDefined()
 
-    await assert.rejects(
+    await expect(
       library.markSiteUnavailable({
         collectionId: collection.id,
-        pairId: pair.id,
-        websiteId: outsideSite.id,
+        pairId: pair!.id,
+        websiteId: outsideSite!.id,
       }),
-      /current comparison/,
-    )
+    ).rejects.toThrow(/current comparison/)
   })
 
   it('undoes a vote and restores the exact previous pair', async () => {
-    let library = await createThreeSiteLibrary()
-    let collection = (await library.listCollections())[0]!
-    let pair = await library.getNextPair(collection.id)
-    assert.ok(pair)
+    const library = await createThreeSiteLibrary()
+    const collection = (await library.listCollections())[0]!
+    const pair = await library.getNextPair(collection.id)
+    expect(pair).not.toBeNull()
 
-    await library.recordChoice({ collectionId: collection.id, pairId: pair.id, choice: 'left' })
+    await library.recordChoice({ collectionId: collection.id, pairId: pair!.id, choice: 'left' })
     await library.getNextPair(collection.id)
-    assert.equal((await library.getCollection(collection.id))?.canUndoLastAction, true)
+    expect((await library.getCollection(collection.id))?.canUndoLastAction).toBe(true)
 
-    assert.deepEqual(await library.undoLastAction(collection.id), pair)
-    let ranking = await library.getRanking(collection.id)
-    assert.deepEqual(
-      ranking.map(pickComparisonFields),
+    expect(await library.undoLastAction(collection.id)).toEqual(pair)
+    const ranking = await library.getRanking(collection.id)
+    expect(ranking.map(pickComparisonFields)).toEqual(
       ranking.map((website) => ({
         id: website.id,
         rating: 1000,
@@ -153,17 +153,17 @@ describe('LocalLibrary', () => {
         status: 'ready',
       })),
     )
-    let restored = await library.getCollection(collection.id)
-    assert.equal(restored?.comparisonCount, 0)
-    assert.equal(restored?.canUndoLastAction, false)
-    assert.deepEqual(await library.getNextPair(collection.id), pair)
-    assert.equal(await library.undoLastAction(collection.id), null)
+    const restored = await library.getCollection(collection.id)
+    expect(restored?.comparisonCount).toBe(0)
+    expect(restored?.canUndoLastAction).toBe(false)
+    expect(await library.getNextPair(collection.id)).toEqual(pair)
+    expect(await library.undoLastAction(collection.id)).toBeNull()
   })
 
   it('persists the undo snapshot when the library is reopened', async () => {
-    let databaseName = `site-by-site-test-${crypto.randomUUID()}`
-    let library = await openLocalLibrary({ databaseName, random: () => 0 })
-    let collection = await library.createCollection({
+    const databaseName = `site-by-site-test-${crypto.randomUUID()}`
+    const library = await openLocalLibrary({ databaseName, random: () => 0 })
+    const collection = await library.createCollection({
       sourceType: 'paste',
       websites: [
         { inputUrl: 'https://a.test', normalizedUrl: 'https://a.test/', domain: 'a.test' },
@@ -171,93 +171,86 @@ describe('LocalLibrary', () => {
         { inputUrl: 'https://c.test', normalizedUrl: 'https://c.test/', domain: 'c.test' },
       ],
     })
-    let pair = await library.getNextPair(collection.id)
-    assert.ok(pair)
-    await library.recordChoice({ collectionId: collection.id, pairId: pair.id, choice: 'right' })
+    const pair = await library.getNextPair(collection.id)
+    expect(pair).not.toBeNull()
+    await library.recordChoice({ collectionId: collection.id, pairId: pair!.id, choice: 'right' })
     await library.getNextPair(collection.id)
 
-    let reopened = await openLocalLibrary({ databaseName, random: () => 0 })
-    assert.equal((await reopened.getCollection(collection.id))?.canUndoLastAction, true)
-    assert.deepEqual(await reopened.undoLastAction(collection.id), pair)
-    assert.equal((await reopened.getCollection(collection.id))?.comparisonCount, 0)
+    const reopened = await openLocalLibrary({ databaseName, random: () => 0 })
+    expect((await reopened.getCollection(collection.id))?.canUndoLastAction).toBe(true)
+    expect(await reopened.undoLastAction(collection.id)).toEqual(pair)
+    expect((await reopened.getCollection(collection.id))?.comparisonCount).toBe(0)
   })
 
   it('undoes a skipped comparison', async () => {
-    let library = await createThreeSiteLibrary()
-    let collection = (await library.listCollections())[0]!
-    let pair = await library.getNextPair(collection.id)
-    assert.ok(pair)
+    const library = await createThreeSiteLibrary()
+    const collection = (await library.listCollections())[0]!
+    const pair = await library.getNextPair(collection.id)
+    expect(pair).not.toBeNull()
 
-    await library.recordChoice({ collectionId: collection.id, pairId: pair.id, choice: 'skip' })
+    await library.recordChoice({ collectionId: collection.id, pairId: pair!.id, choice: 'skip' })
     await library.getNextPair(collection.id)
-    assert.deepEqual(await library.undoLastAction(collection.id), pair)
+    expect(await library.undoLastAction(collection.id)).toEqual(pair)
 
-    let restoredSites = await library.getRanking(collection.id)
-    assert.equal(
-      restoredSites.every((website) => website.comparisons === 0),
-      true,
-    )
-    assert.equal(
-      restoredSites.every((website) => website.skips === 0),
-      true,
-    )
-    assert.equal((await library.getCollection(collection.id))?.comparisonCount, 0)
+    const restoredSites = await library.getRanking(collection.id)
+    expect(restoredSites.every((website) => website.comparisons === 0)).toBe(true)
+    expect(restoredSites.every((website) => website.skips === 0)).toBe(true)
+    expect((await library.getCollection(collection.id))?.comparisonCount).toBe(0)
   })
 
   it('undoes an unavailable-site action', async () => {
-    let library = await createThreeSiteLibrary()
-    let collection = (await library.listCollections())[0]!
-    let pair = await library.getNextPair(collection.id)
-    assert.ok(pair)
+    const library = await createThreeSiteLibrary()
+    const collection = (await library.listCollections())[0]!
+    const pair = await library.getNextPair(collection.id)
+    expect(pair).not.toBeNull()
 
     await library.markSiteUnavailable({
       collectionId: collection.id,
-      pairId: pair.id,
-      websiteId: pair.left.id,
+      pairId: pair!.id,
+      websiteId: pair!.left.id,
     })
-    assert.equal((await library.getCollection(collection.id))?.unavailableCount, 1)
+    expect((await library.getCollection(collection.id))?.unavailableCount).toBe(1)
 
-    assert.deepEqual(await library.undoLastAction(collection.id), pair)
-    let restored = await library.getCollection(collection.id)
-    assert.equal(restored?.availableCount, 3)
-    assert.equal(restored?.unavailableCount, 0)
-    assert.deepEqual(await library.getNextPair(collection.id), pair)
+    expect(await library.undoLastAction(collection.id)).toEqual(pair)
+    const restored = await library.getCollection(collection.id)
+    expect(restored?.availableCount).toBe(3)
+    expect(restored?.unavailableCount).toBe(0)
+    expect(await library.getNextPair(collection.id)).toEqual(pair)
   })
 
   it('restores a two-site comparison after unavailable leaves no next pair', async () => {
-    let library = await openLocalLibrary({
+    const library = await openLocalLibrary({
       databaseName: `site-by-site-test-${crypto.randomUUID()}`,
       random: () => 0,
     })
-    let collection = await library.createCollection({
+    const collection = await library.createCollection({
       sourceType: 'paste',
       websites: [
         { inputUrl: 'https://a.test', normalizedUrl: 'https://a.test/', domain: 'a.test' },
         { inputUrl: 'https://b.test', normalizedUrl: 'https://b.test/', domain: 'b.test' },
       ],
     })
-    let pair = await library.getNextPair(collection.id)
-    assert.ok(pair)
+    const pair = await library.getNextPair(collection.id)
+    expect(pair).not.toBeNull()
 
-    assert.equal(
+    expect(
       await library.markSiteUnavailable({
         collectionId: collection.id,
-        pairId: pair.id,
-        websiteId: pair.left.id,
+        pairId: pair!.id,
+        websiteId: pair!.left.id,
       }),
-      null,
-    )
-    assert.deepEqual(await library.undoLastAction(collection.id), pair)
+    ).toBeNull()
+    expect(await library.undoLastAction(collection.id)).toEqual(pair)
   })
 
   it('round-trips the full library through a backup and replaces existing data', async () => {
-    let now = () => Date.parse('2026-07-19T12:00:00.000Z')
-    let source = await openLocalLibrary({
+    const now = () => Date.parse('2026-07-19T12:00:00.000Z')
+    const source = await openLocalLibrary({
       databaseName: `site-by-site-test-${crypto.randomUUID()}`,
       random: () => 0,
       now,
     })
-    let sourceCollection = await source.createCollection({
+    const sourceCollection = await source.createCollection({
       name: 'Reference sites',
       sourceType: 'paste',
       websites: [
@@ -266,24 +259,24 @@ describe('LocalLibrary', () => {
         { inputUrl: 'https://c.test', normalizedUrl: 'https://c.test/', domain: 'c.test' },
       ],
     })
-    let firstPair = await source.getNextPair(sourceCollection.id)
-    assert.ok(firstPair)
+    const firstPair = await source.getNextPair(sourceCollection.id)
+    expect(firstPair).not.toBeNull()
     await source.recordChoice({
       collectionId: sourceCollection.id,
-      pairId: firstPair.id,
+      pairId: firstPair!.id,
       choice: 'left',
     })
-    let currentPair = await source.getNextPair(sourceCollection.id)
-    assert.ok(currentPair)
-    let backup = await source.exportData()
-    assert.equal('lastComparisonAction' in backup.collections[0]!, false)
+    const currentPair = await source.getNextPair(sourceCollection.id)
+    expect(currentPair).not.toBeNull()
+    const backup = await source.exportData()
+    expect('lastComparisonAction' in backup.collections[0]!).toBe(false)
 
-    let target = await openLocalLibrary({
+    const target = await openLocalLibrary({
       databaseName: `site-by-site-test-${crypto.randomUUID()}`,
       random: () => 0,
       now,
     })
-    let staleCollection = await target.createCollection({
+    const staleCollection = await target.createCollection({
       name: 'Replace me',
       sourceType: 'paste',
       websites: [
@@ -292,27 +285,26 @@ describe('LocalLibrary', () => {
       ],
     })
 
-    assert.deepEqual(await target.restoreData(backup), {
+    expect(await target.restoreData(backup)).toEqual({
       collectionCount: 1,
       websiteCount: 3,
       comparisonCount: 1,
     })
-    assert.equal(await target.getCollection(staleCollection.id), null)
-    assert.deepEqual(
-      await target.getRanking(sourceCollection.id),
+    expect(await target.getCollection(staleCollection.id)).toBeNull()
+    expect(await target.getRanking(sourceCollection.id)).toEqual(
       await source.getRanking(sourceCollection.id),
     )
-    assert.deepEqual(await target.getNextPair(sourceCollection.id), currentPair)
-    let restoredCollection = await target.getCollection(sourceCollection.id)
-    assert.equal(restoredCollection?.name, 'Reference sites')
-    assert.equal(restoredCollection?.comparisonCount, 1)
-    assert.equal(restoredCollection?.canUndoLastAction, false)
-    assert.deepEqual(await target.exportData(), backup)
+    expect(await target.getNextPair(sourceCollection.id)).toEqual(currentPair)
+    const restoredCollection = await target.getCollection(sourceCollection.id)
+    expect(restoredCollection?.name).toBe('Reference sites')
+    expect(restoredCollection?.comparisonCount).toBe(1)
+    expect(restoredCollection?.canUndoLastAction).toBe(false)
+    expect(await target.exportData()).toEqual(backup)
   })
 
   it('rejects invalid backups without changing the existing library', async () => {
-    let now = () => Date.parse('2026-07-19T12:00:00.000Z')
-    let library = await openLocalLibrary({
+    const now = () => Date.parse('2026-07-19T12:00:00.000Z')
+    const library = await openLocalLibrary({
       databaseName: `site-by-site-test-${crypto.randomUUID()}`,
       random: () => 0,
       now,
@@ -325,20 +317,22 @@ describe('LocalLibrary', () => {
         { inputUrl: 'https://b.test', normalizedUrl: 'https://b.test/', domain: 'b.test' },
       ],
     })
-    let before = await library.exportData()
+    const before = await library.exportData()
 
-    await assert.rejects(library.restoreData({ ...before, version: 2 }), /version is not supported/)
-    assert.deepEqual(await library.exportData(), before)
+    await expect(library.restoreData({ ...before, version: 2 })).rejects.toThrow(
+      /version is not supported/,
+    )
+    expect(await library.exportData()).toEqual(before)
 
-    let damaged = structuredClone(before)
+    const damaged = structuredClone(before)
     damaged.websites[0]!.collectionId = 'missing-collection'
-    await assert.rejects(library.restoreData(damaged), /damaged or incomplete/)
-    assert.deepEqual(await library.exportData(), before)
+    await expect(library.restoreData(damaged)).rejects.toThrow(/damaged or incomplete/)
+    expect(await library.exportData()).toEqual(before)
   })
 })
 
 async function createThreeSiteLibrary() {
-  let library = await openLocalLibrary({
+  const library = await openLocalLibrary({
     databaseName: `site-by-site-test-${crypto.randomUUID()}`,
     random: () => 0,
   })
