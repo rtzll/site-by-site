@@ -1,7 +1,9 @@
 node_modules/
 .pnpm-store/
+build/
 dist/
 .wrangler/
+.vitest/
 .dev.vars*
 db/*.sqlite*
 playwright-report/

@@ -1,12 +1,33 @@
 {
-  "plugins": ["typescript", "unicorn", "oxc", "import", "jsx-a11y", "promise"],
   "categories": {
-    "correctness": "error"
+    "correctness": "error",
+    "suspicious": "warn",
+    "style": "warn",
+    "perf": "warn"
   },
   "rules": {
-    "jsx-a11y/control-has-associated-label": ["error", { "depth": 5 }],
-    "jsx-a11y/label-has-associated-control": "off",
-    "jsx-a11y/prefer-tag-over-role": "off"
+    "capitalized-comments": "off",
+    "func-names": "off",
+    "func-style": "off",
+    "id-length": "off",
+    "init-declarations": "off",
+    "max-params": "off",
+    "max-statements": "off",
+    "new-cap": "off",
+    "no-magic-numbers": "off",
+    "no-nested-ternary": "off",
+    "no-ternary": "off",
+    "no-underscore-dangle": "off",
+    "one-var": "off",
+    "sort-imports": "off",
+    "sort-keys": "off",
+    "unicorn/max-nested-calls": "off",
+    "unicorn/no-array-method-this-argument": "off",
+    "unicorn/no-nested-ternary": "off",
+    "unicorn/no-null": "off",
+    "unicorn/prefer-dom-node-text-content": "off",
+    "unicorn/prefer-ternary": "off",
+    "unicorn/throw-new-error": "off"
   },
-  "ignorePatterns": ["dist/", "public/", "worker-configuration.d.ts"]
+  "ignorePatterns": ["build/", "dist/", "public/", "worker-configuration.d.ts"]
 }

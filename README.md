@@ -4,16 +4,27 @@
 
 Import a browser bookmarks file, paste a list of URLs, or start with the bundled 34-site demo. Collections, choices, and rankings stay in IndexedDB in your browser.
 
+## Tech Stack
+
+- **Framework**: [Effect UI](https://ui.effect.website/) with Effect v4
+- **Storage**: IndexedDB via `idb` (local-first in your browser)
+- **Runtime**: [Cloudflare Workers](https://developers.cloudflare.com/workers/)
+- **Tooling**: [Vite+](https://viteplus.dev/) through the `vp` CLI
+
 ## Development
 
-Requires Node.js 24.3 or newer and the [global Vite+ 1.7.0 CLI](https://viteplus.dev/guide/global-cli). Vite+ uses the project's pinned pnpm version.
+Requires Node.js 24.11 or newer and the Vite+ `vp` CLI. Vite+ uses the project's pinned pnpm version.
 
 ```sh
 vp install --frozen-lockfile
 vp run dev
 ```
 
-Open [http://localhost:44200](http://localhost:44200).
+Run the built Worker locally through Wrangler:
+
+```sh
+vp run preview
+```
 
 Run the complete verification suite with:
 
@@ -21,7 +32,13 @@ Run the complete verification suite with:
 vp run check
 ```
 
-This runs the TypeScript check, production build, and tests against both the built assets and the development asset server.
+This runs formatting, Oxlint, Vitest (unit, component, and Cloudflare Worker tests), TypeScript typechecking, Knip, and the production Vite build.
+
+Run the browser end-to-end Playwright suite with:
+
+```sh
+vp run test:e2e
+```
 
 ## Comparison controls
 

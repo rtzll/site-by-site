@@ -1,20 +1,10 @@
 import { cloudflare } from '@cloudflare/vite-plugin'
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vite-plus'
 
 export default defineConfig({
-  plugins: [cloudflare()],
+  plugins: [cloudflare({ viteEnvironment: { name: 'ssr' } })],
   environments: {
-    client: {
-      build: {
-        rolldownOptions: {
-          input: './app/assets/entry.ts',
-          output: {
-            entryFileNames: 'assets/entry.js',
-            chunkFileNames: 'assets/[name]-[hash].js',
-            assetFileNames: 'assets/[name]-[hash][extname]',
-          },
-        },
-      },
-    },
+    client: { build: { outDir: 'build/client' } },
+    ssr: { build: { outDir: 'build/server' } },
   },
 })

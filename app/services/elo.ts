@@ -9,9 +9,9 @@ export function updateElo(
   winnerComparisons: number,
   loserComparisons: number,
 ): EloUpdate {
-  let k = kFactor(Math.max(winnerComparisons, loserComparisons))
-  let expectedWinner = 1 / (1 + 10 ** ((loserRating - winnerRating) / 400))
-  let delta = Math.round(k * (1 - expectedWinner))
+  const k = kFactor(Math.max(winnerComparisons, loserComparisons))
+  const expectedWinner = 1 / (1 + 10 ** ((loserRating - winnerRating) / 400))
+  const delta = Math.round(k * (1 - expectedWinner))
 
   return {
     winner: winnerRating + delta,
@@ -20,7 +20,11 @@ export function updateElo(
 }
 
 function kFactor(comparisons: number): number {
-  if (comparisons < 5) return 40
-  if (comparisons < 15) return 24
+  if (comparisons < 5) {
+    return 40
+  }
+  if (comparisons < 15) {
+    return 24
+  }
   return 16
 }
