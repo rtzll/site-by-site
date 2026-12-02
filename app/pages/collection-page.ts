@@ -1,7 +1,7 @@
-import { Command, Head, UiSchema } from '@effect/ui'
-import { Html, HtmlHead } from '@effect/ui/html'
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
+import { Command, Head, UiSchema } from 'effect/ui'
+import { Html, HtmlHead } from 'effect/ui/html'
 
 import { LoadingPage, MissingCollection } from '../components/shared.ts'
 import { AddWebsites, CollectionQuery, RenameCollection } from '../data/library-queries.ts'

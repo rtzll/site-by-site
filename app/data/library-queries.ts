@@ -1,6 +1,6 @@
-import { Command, Query } from '@effect/ui'
-import { HtmlFiles } from '@effect/ui/html'
 import { Clock, Context, Effect, Layer, Queue, Schema, Stream } from 'effect'
+import { Command, Query } from 'effect/ui'
+import { HtmlFiles } from 'effect/ui/html'
 
 import {
   CollectionSummary,

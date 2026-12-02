@@ -1,7 +1,7 @@
-import { Head } from '@effect/ui'
-import { Html, HtmlHead } from '@effect/ui/html'
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
+import { Head } from 'effect/ui'
+import { Html, HtmlHead } from 'effect/ui/html'
 
 import { LoadingPage, MissingCollection } from '../components/shared.ts'
 import { RankingQuery } from '../data/library-queries.ts'

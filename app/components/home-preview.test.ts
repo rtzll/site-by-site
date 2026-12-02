@@ -1,7 +1,7 @@
-import { HtmlCommand } from '@effect/ui/html'
-import { HtmlScene } from '@effect/ui/html/testing'
-import { Locator } from '@effect/ui/testing'
 import { Effect, Option } from 'effect'
+import { HtmlCommand } from 'effect/ui/html'
+import { HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
 import { describe, it } from 'vite-plus/test'
 
 import { ClearFeedback, ClearSwapAck, HomePreview } from './home-preview.ts'

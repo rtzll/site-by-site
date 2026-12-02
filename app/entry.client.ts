@@ -1,6 +1,6 @@
-import type { Renderer } from '@effect/ui'
-import { BrowserRouter, HtmlHydrate } from '@effect/ui/html'
 import { Effect, Layer } from 'effect'
+import type { Renderer } from 'effect/ui'
+import { BrowserRouter, HtmlHydrate } from 'effect/ui/html'
 
 import { LibraryLive } from './data/library-queries.ts'
 import { App, appProps } from './root.ts'

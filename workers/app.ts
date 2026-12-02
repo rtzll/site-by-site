@@ -1,6 +1,6 @@
-import { Router } from '@effect/ui'
-import { HtmlServer } from '@effect/ui/html'
 import { Cause, Effect, Exit, Layer, Option, Tracer } from 'effect'
+import { Router } from 'effect/ui'
+import { HtmlServer } from 'effect/ui/html'
 
 import { LibraryServer } from '../app/data/library-queries.ts'
 import { App, appProps } from '../app/root.ts'

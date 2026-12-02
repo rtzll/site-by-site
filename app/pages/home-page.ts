@@ -1,7 +1,7 @@
-import { Command, Head, Router, UiSchema } from '@effect/ui'
-import { Html, HtmlFiles, HtmlHead } from '@effect/ui/html'
 import { Cause, Effect, Option, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
+import { Command, Head, Router, UiSchema } from 'effect/ui'
+import { Html, HtmlFiles, HtmlHead } from 'effect/ui/html'
 
 import { HomePreview } from '../components/home-preview.ts'
 import { LibraryBackup } from '../components/library-backup.ts'

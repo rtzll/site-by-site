@@ -1,7 +1,7 @@
-import { Command, Component, Head, UiSchema, type View } from '@effect/ui'
-import { Html, HtmlCommand, HtmlHead, HtmlSubscription } from '@effect/ui/html'
 import { Effect, Option, Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
+import { Command, Component, Head, UiSchema, type View } from 'effect/ui'
+import { Html, HtmlCommand, HtmlHead, HtmlSubscription } from 'effect/ui/html'
 
 import { clampPercent, countLabel } from '../components/shared.ts'
 import {

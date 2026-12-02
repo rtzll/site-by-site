@@ -1,6 +1,6 @@
-import { Command, UiSchema } from '@effect/ui'
-import { Html, HtmlFiles } from '@effect/ui/html'
 import { Effect, Schema } from 'effect'
+import { Command, UiSchema } from 'effect/ui'
+import { Html, HtmlFiles } from 'effect/ui/html'
 
 import { ExportBackup, RestoreBackup } from '../data/library-queries.ts'
 import {

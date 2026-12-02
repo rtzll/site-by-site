@@ -1,6 +1,6 @@
-import { Command, Component, UiSchema } from '@effect/ui'
-import { Html, HtmlCommand, HtmlSubscription } from '@effect/ui/html'
 import { Effect, Option, Schema } from 'effect'
+import { Command, Component, UiSchema } from 'effect/ui'
+import { Html, HtmlCommand, HtmlSubscription } from 'effect/ui/html'
 
 import { clampPercent } from './shared.ts'
 

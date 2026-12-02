@@ -1,6 +1,6 @@
-import { Command, Component, Head, Router, Subscription, UiSchema } from '@effect/ui'
-import { Html, HtmlHead } from '@effect/ui/html'
 import { Effect, Schema, Stream } from 'effect'
+import { Command, Component, Head, Router, Subscription, UiSchema } from 'effect/ui'
+import { Html, HtmlHead } from 'effect/ui/html'
 
 import { LibrarySync, SyncCrossTabLibrary } from './data/library-queries.ts'
 import { CollectionPage } from './pages/collection-page.ts'

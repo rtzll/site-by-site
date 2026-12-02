@@ -30,8 +30,7 @@
     "types": "wrangler types --include-runtime=false"
   },
   "dependencies": {
-    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@7bff56b",
-    "effect": "4.1.7",
+    "effect": "4.2.0",
     "idb": "^8.0.4"
   },
   "devDependencies": {
