@@ -8,7 +8,10 @@ import {
   AddWebsites,
   CollectionQuery,
   DeleteCollection,
+  RankingQuery,
+  RemoveSite,
   RenameCollection,
+  RestoreSite,
 } from '../data/library-queries.ts'
 import { formatLibraryError } from '../domain/library.ts'
 import { AppRoute, compareHref, homeHref, rankingHref } from '../routes.ts'
@@ -23,6 +26,9 @@ const Message = UiSchema.TaggedEnum({
   AddedWebsites: {},
   ClickedDeleteCollection: {},
   DeletedCollection: {},
+  ClickedRestoreSite: { websiteId: Schema.String },
+  ClickedRemoveSite: { websiteId: Schema.String },
+  UpdatedSite: {},
   FailedAction: { message: Schema.String },
 })
 
@@ -39,6 +45,10 @@ export const CollectionPage = Html.component({
   queries: {
     collection: {
       query: CollectionQuery,
+      args: ({ props }) => ({ collectionId: props.collectionId }),
+    },
+    ranking: {
+      query: RankingQuery,
       args: ({ props }) => ({ collectionId: props.collectionId }),
     },
   },
@@ -110,6 +120,39 @@ export const CollectionPage = Html.component({
       )
     },
     DeletedCollection: ($) => $.run(Router.push(AppRoute, AppRoute.Home()).pipe(Command.asNoop)),
+    ClickedRestoreSite: ($, { websiteId }) => {
+      if (!AsyncResult.isSuccess($.queries.collection) || $.queries.collection.value === null) {
+        return $.model
+      }
+      return $.evolve({ error: null }).run(
+        RestoreSite.make({ collectionId: $.queries.collection.value.id, websiteId }).pipe(
+          Command.match({
+            onSuccess: () => Message.UpdatedSite(),
+            onFailure: (error) =>
+              Message.FailedAction({
+                message: formatLibraryError(error, 'That site could not be restored.'),
+              }),
+          }),
+        ),
+      )
+    },
+    ClickedRemoveSite: ($, { websiteId }) => {
+      if (!AsyncResult.isSuccess($.queries.collection) || $.queries.collection.value === null) {
+        return $.model
+      }
+      return $.evolve({ error: null }).run(
+        RemoveSite.make({ collectionId: $.queries.collection.value.id, websiteId }).pipe(
+          Command.match({
+            onSuccess: () => Message.UpdatedSite(),
+            onFailure: (error) =>
+              Message.FailedAction({
+                message: formatLibraryError(error, 'That site could not be removed.'),
+              }),
+          }),
+        ),
+      )
+    },
+    UpdatedSite: ($) => $.model,
     FailedAction: ($, { message }) => $.evolve({ error: message }),
   },
   head: () => [
@@ -122,6 +165,9 @@ export const CollectionPage = Html.component({
     const adding = h.isRunning(AddWebsites)
     const deleting = h.isRunning(DeleteCollection)
     const working = renaming || adding || deleting
+    const unavailableSites = AsyncResult.isSuccess(h.queries.ranking)
+      ? h.queries.ranking.value.ranking.filter((site) => site.status === 'unavailable')
+      : []
 
     return h.div.class('app-shell workspace-shell').children(
       h.main.class('workspace-main isolate').children(
@@ -222,6 +268,39 @@ export const CollectionPage = Html.component({
                             .children(adding ? 'Saving…' : 'Add websites'),
                         ),
                     ),
+                    collection.unavailableCount > 0 &&
+                      h.details(
+                        h.summary(`Unavailable websites (${collection.unavailableCount})`),
+                        h.div.class('unavailable-list').children(
+                          unavailableSites.map((site) => {
+                            const restoring = h.isRunning(RestoreSite, { websiteId: site.id })
+                            const removing = h.isRunning(RemoveSite, { websiteId: site.id })
+                            const siteBusy = working || restoring || removing
+                            return h.div
+                              .key(site.id)
+                              .class('unavailable-item')
+                              .children(
+                                h.span.class('unavailable-domain').children(site.domain),
+                                h.div.class('unavailable-actions').children(
+                                  h.button
+                                    .class('workspace-control workspace-control-secondary')
+                                    .attr('type', 'button')
+                                    .disabled(siteBusy)
+                                    .on('click', Message.ClickedRestoreSite({ websiteId: site.id }))
+                                    .children(restoring ? 'Restoring…' : 'Restore'),
+                                  h.button
+                                    .class(
+                                      'workspace-control workspace-control-secondary workspace-control-danger',
+                                    )
+                                    .attr('type', 'button')
+                                    .disabled(siteBusy)
+                                    .on('click', Message.ClickedRemoveSite({ websiteId: site.id }))
+                                    .children(removing ? 'Removing…' : 'Remove'),
+                                ),
+                              )
+                          }),
+                        ),
+                      ),
                     h.details(
                       h.summary('Delete collection'),
                       h.div.class('compact-form vertical-form settings-danger').children(

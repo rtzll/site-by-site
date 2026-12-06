@@ -455,6 +455,62 @@ export class MarkSiteUnavailable extends Command.Service<MarkSiteUnavailable>()(
   )
 }
 
+export class RestoreSite extends Command.Service<RestoreSite>()('library/RestoreSite', {
+  args: { collectionId: Schema.String, websiteId: Schema.String },
+  group: ['websiteId'],
+  success: Schema.NullOr(CollectionSummary),
+  error: LibraryError,
+  invalidates: ({ collectionId }) => [
+    CollectionsQuery,
+    CollectionQuery.entry({ collectionId }),
+    RankingQuery.entry({ collectionId }),
+    ComparisonQuery.entry({ collectionId }),
+  ],
+  writes: (updated, { collectionId }) => [CollectionQuery.set({ collectionId }, updated)],
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const library = yield* LocalLibrary
+      const sync = yield* LibrarySync
+      return ({
+        collectionId,
+        websiteId,
+      }: {
+        readonly collectionId: string
+        readonly websiteId: string
+      }) => library.restoreSite({ collectionId, websiteId }).pipe(Effect.tap(() => sync.notify))
+    }),
+  )
+}
+
+export class RemoveSite extends Command.Service<RemoveSite>()('library/RemoveSite', {
+  args: { collectionId: Schema.String, websiteId: Schema.String },
+  group: ['websiteId'],
+  success: Schema.NullOr(CollectionSummary),
+  error: LibraryError,
+  invalidates: ({ collectionId }) => [
+    CollectionsQuery,
+    CollectionQuery.entry({ collectionId }),
+    RankingQuery.entry({ collectionId }),
+    ComparisonQuery.entry({ collectionId }),
+  ],
+  writes: (updated, { collectionId }) => [CollectionQuery.set({ collectionId }, updated)],
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const library = yield* LocalLibrary
+      const sync = yield* LibrarySync
+      return ({
+        collectionId,
+        websiteId,
+      }: {
+        readonly collectionId: string
+        readonly websiteId: string
+      }) => library.removeSite({ collectionId, websiteId }).pipe(Effect.tap(() => sync.notify))
+    }),
+  )
+}
+
 export class UndoLastAction extends Command.Service<UndoLastAction>()('library/UndoLastAction', {
   args: { collectionId: Schema.String },
   success: ComparisonSnapshot,
@@ -529,6 +585,8 @@ const LibraryHandlers = Layer.mergeAll(
   AddWebsites.layer,
   SubmitChoice.layer,
   MarkSiteUnavailable.layer,
+  RestoreSite.layer,
+  RemoveSite.layer,
   UndoLastAction.layer,
   SyncCrossTabLibrary.layer,
   RefreshComparison.layer,
@@ -559,6 +617,8 @@ export const LibraryServer = Layer.mergeAll(
     AddWebsites.layer,
     SubmitChoice.layer,
     MarkSiteUnavailable.layer,
+    RestoreSite.layer,
+    RemoveSite.layer,
     UndoLastAction.layer,
   ).pipe(Layer.provide(LocalLibrary.server)),
 ).pipe(Layer.provideMerge(LibrarySync.noop))

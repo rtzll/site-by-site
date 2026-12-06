@@ -54,6 +54,14 @@ export interface LocalLibraryApi {
     readonly pairId: string
     readonly websiteId: string
   }) => Effect.Effect<ComparisonPair | null, LibraryError>
+  readonly restoreSite: (input: {
+    readonly collectionId: string
+    readonly websiteId: string
+  }) => Effect.Effect<CollectionSummary | null, LibraryError>
+  readonly removeSite: (input: {
+    readonly collectionId: string
+    readonly websiteId: string
+  }) => Effect.Effect<CollectionSummary | null, LibraryError>
   readonly undoLastAction: (
     collectionId: string,
   ) => Effect.Effect<ComparisonPair | null, LibraryError>
@@ -629,6 +637,118 @@ export function makeLocalLibrary(
           return yield* getNextPair(input.collectionId)
         }).pipe(Effect.withSpan('library.markSiteUnavailable')),
 
+      restoreSite: (input) =>
+        Effect.gen(function* () {
+          const database = yield* getDatabase
+          const timestamp = yield* nowMillis()
+          const updated = yield* tryStorage('restoreSite', async () => {
+            const transaction = database.transaction(['collections', 'websites'], 'readwrite')
+            const collectionStore = transaction.objectStore('collections')
+            const websiteStore = transaction.objectStore('websites')
+            const [collection, website] = await Promise.all([
+              collectionStore.get(input.collectionId),
+              websiteStore.get(input.websiteId),
+            ])
+            if (!collection || !website || website.collectionId !== collection.id) {
+              await transaction.done
+              return null
+            }
+            if (website.status === 'ready') {
+              await transaction.done
+              return collection
+            }
+
+            const clearsUndo =
+              collection.lastComparisonAction?.kind === 'unavailable' &&
+              collection.lastComparisonAction.websites.some(
+                (snapshot) => snapshot.id === website.id,
+              )
+            const nextCollection: CollectionRecord = {
+              ...collection,
+              lastComparisonAction: clearsUndo ? null : (collection.lastComparisonAction ?? null),
+              updatedAt: timestamp,
+            }
+            await Promise.all([
+              websiteStore.put({
+                ...website,
+                status: 'ready',
+                updatedAt: timestamp,
+              }),
+              collectionStore.put(nextCollection),
+            ])
+            await transaction.done
+            return nextCollection
+          })
+          return updated ? yield* summarize(database, updated) : null
+        }).pipe(Effect.withSpan('library.restoreSite')),
+
+      removeSite: (input) =>
+        Effect.gen(function* () {
+          const database = yield* getDatabase
+          const timestamp = yield* nowMillis()
+          const updated = yield* tryStorage('removeSite', async () => {
+            const transaction = database.transaction(
+              ['collections', 'websites', 'comparisons'],
+              'readwrite',
+            )
+            const collectionStore = transaction.objectStore('collections')
+            const websiteStore = transaction.objectStore('websites')
+            const comparisonStore = transaction.objectStore('comparisons')
+            const [collection, website] = await Promise.all([
+              collectionStore.get(input.collectionId),
+              websiteStore.get(input.websiteId),
+            ])
+            if (!collection || !website || website.collectionId !== collection.id) {
+              await transaction.done
+              return null
+            }
+
+            const [allWebsites, allComparisons] = await Promise.all([
+              websiteStore.index('by-collection').getAll(collection.id),
+              comparisonStore.index('by-collection').getAll(collection.id),
+            ])
+            const remainingWebsites = allWebsites.filter((candidate) => candidate.id !== website.id)
+            const removedComparisons = allComparisons.filter(
+              (comparison) =>
+                comparison.leftWebsiteId === website.id || comparison.rightWebsiteId === website.id,
+            )
+            const keptComparisons = allComparisons.filter(
+              (comparison) =>
+                comparison.leftWebsiteId !== website.id && comparison.rightWebsiteId !== website.id,
+            )
+
+            const currentPairReferencesSite =
+              collection.currentPair?.leftWebsiteId === website.id ||
+              collection.currentPair?.rightWebsiteId === website.id
+            const nextCollection: CollectionRecord = {
+              ...collection,
+              currentPair: currentPairReferencesSite ? null : collection.currentPair,
+              lastComparisonAction: null,
+              updatedAt: timestamp,
+            }
+
+            const operations: Promise<unknown>[] = [
+              websiteStore.delete(website.id),
+              ...removedComparisons.map((comparison) => comparisonStore.delete(comparison.id)),
+              collectionStore.put(nextCollection),
+            ]
+
+            if (removedComparisons.length > 0) {
+              const recomputed = recomputeWebsiteRatings(
+                remainingWebsites,
+                keptComparisons,
+                timestamp,
+              )
+              operations.push(...recomputed.map((record) => websiteStore.put(record)))
+            }
+
+            await Promise.all(operations)
+            await transaction.done
+            return nextCollection
+          })
+          return updated ? yield* summarize(database, updated) : null
+        }).pipe(Effect.withSpan('library.removeSite')),
+
       undoLastAction: (collectionId) =>
         Effect.gen(function* () {
           const database = yield* getDatabase
@@ -765,6 +885,8 @@ export class LocalLibrary extends Context.Service<LocalLibrary, LocalLibraryApi>
     getNextPair: () => Effect.fail(serverOnlyError),
     recordChoice: () => Effect.fail(serverOnlyError),
     markSiteUnavailable: () => Effect.fail(serverOnlyError),
+    restoreSite: () => Effect.fail(serverOnlyError),
+    removeSite: () => Effect.fail(serverOnlyError),
     undoLastAction: () => Effect.fail(serverOnlyError),
     getRanking: () => Effect.fail(serverOnlyError),
     exportData: () => Effect.fail(serverOnlyError),
@@ -827,4 +949,72 @@ function newWebsite(
     createdAt: timestamp,
     updatedAt: timestamp,
   }
+}
+
+function recomputeWebsiteRatings(
+  websites: readonly WebsiteRecord[],
+  comparisons: readonly BackupComparison[],
+  timestamp: number,
+): WebsiteRecord[] {
+  const byId = new Map<string, WebsiteRecord>(
+    websites.map((website) => [
+      website.id,
+      {
+        ...website,
+        rating: 1000,
+        comparisons: 0,
+        wins: 0,
+        losses: 0,
+        skips: 0,
+        updatedAt: Math.max(website.updatedAt, timestamp),
+      },
+    ]),
+  )
+
+  const ordered = comparisons.toSorted(
+    (left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id),
+  )
+
+  for (const comparison of ordered) {
+    const left = byId.get(comparison.leftWebsiteId)
+    const right = byId.get(comparison.rightWebsiteId)
+    if (left && right) {
+      if (comparison.choice === 'skip') {
+        byId.set(left.id, {
+          ...left,
+          skips: left.skips + 1,
+          comparisons: left.comparisons + 1,
+        })
+        byId.set(right.id, {
+          ...right,
+          skips: right.skips + 1,
+          comparisons: right.comparisons + 1,
+        })
+      } else {
+        const leftWon = comparison.choice === 'left'
+        const winner = leftWon ? left : right
+        const loser = leftWon ? right : left
+        const ratings = updateElo(
+          winner.rating,
+          loser.rating,
+          winner.comparisons,
+          loser.comparisons,
+        )
+        byId.set(winner.id, {
+          ...winner,
+          rating: ratings.winner,
+          wins: winner.wins + 1,
+          comparisons: winner.comparisons + 1,
+        })
+        byId.set(loser.id, {
+          ...loser,
+          rating: ratings.loser,
+          losses: loser.losses + 1,
+          comparisons: loser.comparisons + 1,
+        })
+      }
+    }
+  }
+
+  return [...byId.values()]
 }

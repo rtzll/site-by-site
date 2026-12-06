@@ -1166,6 +1166,40 @@ h2 {
   color: var(--accent-dark);
 }
 
+.unavailable-list {
+  display: grid;
+  border-top: 1px solid var(--line);
+}
+
+.unavailable-item {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
+.unavailable-item:first-child {
+  border-top: 0;
+}
+
+.unavailable-domain {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--workspace-type);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.unavailable-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.4rem;
+}
+
 .workspace-state {
   display: grid;
   width: min(100%, 30rem);
@@ -1333,6 +1367,40 @@ h2 {
 
 .open-cell a:hover {
   color: var(--ink);
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+}
+
+.table-action {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+}
+
+.table-action:hover {
+  color: var(--ink);
+}
+
+.table-action-danger:hover {
+  color: var(--accent-dark);
+}
+
+.table-action:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.table-action:disabled {
+  cursor: default;
+  opacity: 0.45;
 }
 
 .comparison-body {

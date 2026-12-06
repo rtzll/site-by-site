@@ -1,18 +1,27 @@
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Head } from 'effect/ui'
+import { Command, Head, UiSchema } from 'effect/ui'
 import { Html, HtmlHead } from 'effect/ui/html'
 
 import { LoadingPage, MissingCollection } from '../components/shared.ts'
-import { RankingQuery } from '../data/library-queries.ts'
+import { RankingQuery, RemoveSite, RestoreSite } from '../data/library-queries.ts'
 import { formatLibraryError } from '../domain/library.ts'
 import { collectionHref, compareHref, homeHref } from '../routes.ts'
+
+const Message = UiSchema.TaggedEnum({
+  ClickedRestoreSite: { websiteId: Schema.String },
+  ClickedRemoveSite: { websiteId: Schema.String },
+  UpdatedSite: {},
+  FailedAction: { message: Schema.String },
+})
 
 export const RankingPage = Html.component({
   name: 'RankingPage',
   props: Schema.Struct({ collectionId: Schema.String }),
-  model: Schema.Struct({}),
-  message: Schema.Never,
+  model: Schema.Struct({
+    error: Schema.NullOr(Schema.String),
+  }),
+  message: Message,
   restore: false,
   queries: {
     ranking: {
@@ -21,14 +30,61 @@ export const RankingPage = Html.component({
     },
   },
 }).make({
-  init: () => ({}),
-  update: ($) => $.model,
+  init: () => ({ error: null }),
+  update: {
+    ClickedRestoreSite: ($, { websiteId }) => {
+      if (
+        !AsyncResult.isSuccess($.queries.ranking) ||
+        $.queries.ranking.value.collection === null
+      ) {
+        return $.model
+      }
+      return $.evolve({ error: null }).run(
+        RestoreSite.make({
+          collectionId: $.queries.ranking.value.collection.id,
+          websiteId,
+        }).pipe(
+          Command.match({
+            onSuccess: () => Message.UpdatedSite(),
+            onFailure: (error) =>
+              Message.FailedAction({
+                message: formatLibraryError(error, 'That site could not be restored.'),
+              }),
+          }),
+        ),
+      )
+    },
+    ClickedRemoveSite: ($, { websiteId }) => {
+      if (
+        !AsyncResult.isSuccess($.queries.ranking) ||
+        $.queries.ranking.value.collection === null
+      ) {
+        return $.model
+      }
+      return $.evolve({ error: null }).run(
+        RemoveSite.make({
+          collectionId: $.queries.ranking.value.collection.id,
+          websiteId,
+        }).pipe(
+          Command.match({
+            onSuccess: () => Message.UpdatedSite(),
+            onFailure: (error) =>
+              Message.FailedAction({
+                message: formatLibraryError(error, 'That site could not be removed.'),
+              }),
+          }),
+        ),
+      )
+    },
+    UpdatedSite: ($) => $.model,
+    FailedAction: ($, { message }) => $.evolve({ error: message }),
+  },
   head: () => [
     Head.title('Ranking · Site by Site'),
     HtmlHead.bodyClass('workspace-body'),
     HtmlHead.meta({ name: 'theme-color', content: '#ffffff' }),
   ],
-  view: (h) =>
+  view: (h, model) =>
     h.div.class('app-shell workspace-shell').children(
       h.main.class('workspace-main isolate').children(
         AsyncResult.matchWithError(h.queries.ranking, {
@@ -66,6 +122,8 @@ export const RankingPage = Html.component({
                           ),
                     ),
                   ),
+                  model.error !== null &&
+                    h.p.class('workspace-error').attr('role', 'alert').children(model.error),
                   collection.comparisonCount === 0
                     ? h.div
                         .class('workspace-state ranking-empty-state')
@@ -95,12 +153,20 @@ export const RankingPage = Html.component({
                                 h.th
                                   .class('numeric-heading comparison-column')
                                   .children('Comparisons'),
-                                h.th(h.span.class('sr-only').children('Open')),
+                                h.th(h.span.class('sr-only').children('Actions')),
                               ),
                             ),
                             h.tbody.children(
-                              ranking.map((website, index) =>
-                                h.tr
+                              ranking.map((website, index) => {
+                                const restoring = h.isRunning(RestoreSite, {
+                                  websiteId: website.id,
+                                })
+                                const removing = h.isRunning(RemoveSite, {
+                                  websiteId: website.id,
+                                })
+                                const rowBusy = restoring || removing
+
+                                return h.tr
                                   .key(website.id)
                                   .class(website.status === 'unavailable' && 'is-unavailable')
                                   .children(
@@ -128,16 +194,48 @@ export const RankingPage = Html.component({
                                       .class('numeric-cell comparison-column')
                                       .children(String(website.comparisons)),
                                     h.td.class('open-cell').children(
-                                      h.a
-                                        .attrs({
-                                          href: website.normalizedUrl,
-                                          target: '_blank',
-                                          rel: 'noreferrer',
-                                        })
-                                        .children('Open'),
+                                      h.div.class('row-actions').children(
+                                        website.status === 'unavailable' &&
+                                          h.button
+                                            .class('table-action')
+                                            .attrs({
+                                              type: 'button',
+                                              'aria-label': `Restore ${website.domain}`,
+                                            })
+                                            .disabled(rowBusy)
+                                            .on(
+                                              'click',
+                                              Message.ClickedRestoreSite({
+                                                websiteId: website.id,
+                                              }),
+                                            )
+                                            .children(restoring ? 'Restoring…' : 'Restore'),
+                                        website.status === 'unavailable' &&
+                                          h.button
+                                            .class('table-action table-action-danger')
+                                            .attrs({
+                                              type: 'button',
+                                              'aria-label': `Remove ${website.domain}`,
+                                            })
+                                            .disabled(rowBusy)
+                                            .on(
+                                              'click',
+                                              Message.ClickedRemoveSite({
+                                                websiteId: website.id,
+                                              }),
+                                            )
+                                            .children(removing ? 'Removing…' : 'Remove'),
+                                        h.a
+                                          .attrs({
+                                            href: website.normalizedUrl,
+                                            target: '_blank',
+                                            rel: 'noreferrer',
+                                          })
+                                          .children('Open'),
+                                      ),
                                     ),
-                                  ),
-                              ),
+                                  )
+                              }),
                             ),
                           ),
                         ),

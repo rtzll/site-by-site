@@ -12,8 +12,10 @@ import {
   ExportBackup,
   MarkSiteUnavailable,
   RefreshComparison,
+  RemoveSite,
   RenameCollection,
   RestoreBackup,
+  RestoreSite,
   SubmitChoice,
   UndoLastAction,
 } from '../data/library-queries.ts'
@@ -23,9 +25,11 @@ import {
   type CollectionSummary,
   type ComparisonPair,
   type LocalLibraryExport,
+  type WebsiteRecord,
 } from '../domain/library.ts'
 import { CollectionPage } from './collection-page.ts'
 import { ClearNotice, ComparePage } from './compare-page.ts'
+import { RankingPage } from './ranking-page.ts'
 
 const sampleCollection: CollectionSummary = {
   id: 'col-1',
@@ -87,14 +91,32 @@ const sampleBackup: LocalLibraryExport = {
   comparisons: [],
 }
 
+const unavailableSite: WebsiteRecord = {
+  id: 'site-2',
+  collectionId: 'col-1',
+  inputUrl: 'https://beta.test',
+  normalizedUrl: 'https://beta.test/',
+  domain: 'beta.test',
+  title: null,
+  status: 'unavailable',
+  rating: 980,
+  comparisons: 1,
+  wins: 0,
+  losses: 1,
+  skips: 0,
+  createdAt: 1_700_000_000_000,
+  updatedAt: 1_700_000_000_000,
+}
+
 describe('Page & component state machines (HtmlScene)', () => {
-  it('handles CollectionPage loading, renaming via h.isRunning, and URL validation synchronously', () => {
+  it('handles CollectionPage loading, renaming via h.isRunning, unavailable sites, and deletion synchronously', () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(CollectionPage, { collectionId: 'col-1' })
 
       s.expect(Locator.text('Opening your local library…'))
         .toExist()
         .loaded('collection', sampleCollection)
+        .loaded('ranking', { collection: sampleCollection, ranking: [] })
         .expect(HtmlLocator.role('heading', { name: 'Design references' }))
         .toExist()
 
@@ -138,6 +160,23 @@ describe('Page & component state machines (HtmlScene)', () => {
         .resolve(AddWebsites, { ...sampleCollection, websiteCount: 3, availableCount: 3 })
         .expect(HtmlLocator.label('Website links'))
         .toHaveValue('')
+
+      // Unavailable sites can be restored or removed from the settings panel.
+      const withUnavailable = { ...sampleCollection, availableCount: 1, unavailableCount: 1 }
+      s.loaded('collection', withUnavailable)
+        .loaded('ranking', { collection: withUnavailable, ranking: [unavailableSite] })
+        .expect(Locator.text('Unavailable websites (1)'))
+        .toExist()
+        .click(HtmlLocator.role('button', { name: 'Restore' }))
+        .expect(HtmlLocator.role('button', { name: 'Restoring…' }))
+        .toBeDisabled()
+        .expectExact(RestoreSite)
+        .resolve(RestoreSite, sampleCollection)
+        .click(HtmlLocator.role('button', { name: 'Remove' }))
+        .expect(HtmlLocator.role('button', { name: 'Removing…' }))
+        .toBeDisabled()
+        .expectExact(RemoveSite)
+        .resolve(RemoveSite, { ...sampleCollection, websiteCount: 1, availableCount: 1 })
 
       // Deleting issues DeleteCollection, shows Deleting… via h.isRunning, and navigates home.
       s.click(HtmlLocator.role('button', { name: 'Delete collection' }))
@@ -274,6 +313,29 @@ describe('Page & component state machines (HtmlScene)', () => {
         .resolve(RestoreBackup, { collectionCount: 1, websiteCount: 1, comparisonCount: 0 })
         .expect(HtmlLocator.role('status'))
         .toHaveText('Restored 1 collection and 1 website.')
+    }).pipe(Effect.scoped, Effect.runSync)
+  })
+
+  it('allows restoring and removing unavailable sites directly from RankingPage', () => {
+    Effect.gen(function* () {
+      const rankedCollection = {
+        ...sampleCollection,
+        comparisonCount: 1,
+        availableCount: 1,
+        unavailableCount: 1,
+      }
+      const s = yield* HtmlScene.make(RankingPage, { collectionId: 'col-1' })
+
+      s.loaded('ranking', {
+        collection: rankedCollection,
+        ranking: [sampleBackup.websites[0]!, unavailableSite],
+      })
+        .click(HtmlLocator.role('button', { name: 'Restore beta.test' }))
+        .expectExact(RestoreSite)
+        .resolve(RestoreSite, { ...rankedCollection, availableCount: 2, unavailableCount: 0 })
+        .click(HtmlLocator.role('button', { name: 'Remove beta.test' }))
+        .expectExact(RemoveSite)
+        .resolve(RemoveSite, { ...rankedCollection, websiteCount: 1, unavailableCount: 0 })
     }).pipe(Effect.scoped, Effect.runSync)
   })
 })

@@ -405,6 +405,91 @@ describe('LocalLibrary (Effect)', () => {
       }),
     )
   })
+
+  it('restores unavailable sites and removes sites while recomputing ratings and backup invariants', async () => {
+    const isoDate = '2026-07-19T12:00:00.000Z'
+    const exported = await runLibrary(
+      Effect.gen(function* () {
+        const library = yield* LocalLibrary
+        const created = yield* library.createCollection({
+          name: 'Curated',
+          sourceType: 'paste',
+          websites: [
+            { inputUrl: 'https://a.test', normalizedUrl: 'https://a.test/', domain: 'a.test' },
+            { inputUrl: 'https://b.test', normalizedUrl: 'https://b.test/', domain: 'b.test' },
+            { inputUrl: 'https://c.test', normalizedUrl: 'https://c.test/', domain: 'c.test' },
+          ],
+        })
+
+        // Vote on the first pair (a vs b), then vote on a second pair involving c.
+        const firstPair = yield* library.getNextPair(created.id)
+        yield* library.recordChoice({
+          collectionId: created.id,
+          pairId: firstPair!.id,
+          choice: 'left',
+        })
+        const secondPair = yield* library.getNextPair(created.id)
+        yield* library.recordChoice({
+          collectionId: created.id,
+          pairId: secondPair!.id,
+          choice: 'right',
+        })
+
+        // Mark one site unavailable, then restore it and verify it is ready again.
+        const thirdPair = yield* library.getNextPair(created.id)
+        const markedId = thirdPair!.left.id
+        yield* library.markSiteUnavailable({
+          collectionId: created.id,
+          pairId: thirdPair!.id,
+          websiteId: markedId,
+        })
+        const whileUnavailable = yield* library.getCollection(created.id)
+        expect(whileUnavailable?.unavailableCount).toBe(1)
+
+        const restored = yield* library.restoreSite({
+          collectionId: created.id,
+          websiteId: markedId,
+        })
+        expect(restored?.unavailableCount).toBe(0)
+        expect(restored?.availableCount).toBe(3)
+        expect(restored?.canUndoLastAction).toBe(false)
+
+        // Remove the site that was compared in firstPair; remaining comparisons must replay cleanly.
+        const removed = yield* library.removeSite({
+          collectionId: created.id,
+          websiteId: firstPair!.left.id,
+        })
+        expect(removed?.websiteCount).toBe(2)
+
+        const ranking = yield* library.getRanking(created.id)
+        expect(ranking).toHaveLength(2)
+        expect(ranking.map((site) => site.id)).not.toContain(firstPair!.left.id)
+
+        const backup = yield* library.exportData()
+        expect(backup.websites).toHaveLength(2)
+        expect(
+          backup.comparisons.every(
+            (comparison) =>
+              comparison.leftWebsiteId !== firstPair!.left.id &&
+              comparison.rightWebsiteId !== firstPair!.left.id,
+          ),
+        ).toBe(true)
+
+        return backup
+      }),
+      { isoDate },
+    )
+
+    // Verify the exported backup after site removal passes full schema & reference validation.
+    await runLibrary(
+      Effect.gen(function* () {
+        const target = yield* LocalLibrary
+        const restored = yield* target.restoreData(exported)
+        expect(restored.websiteCount).toBe(2)
+      }),
+      { isoDate },
+    )
+  })
 })
 
 function pickRankingFields(site: {

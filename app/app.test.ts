@@ -193,6 +193,7 @@ describe('Site by Site Effect UI app', () => {
           noopHtmlHost,
           Router.memory({ routes: AppRoute, url: collectionHref('col-1') }),
           CollectionQuery.toLayer(() => Effect.succeed(sampleCollection)),
+          RankingQuery.toLayer(() => Effect.succeed(sampleRanking)),
           RenameCollection.toLayer(() => Deferred.await(gate)),
         )
 
