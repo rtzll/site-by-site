@@ -871,4 +871,62 @@ describe('saved collection navigation (e2e)', () => {
       await context.close()
     }
   })
+
+  it('restores and removes unavailable sites, exports rankings as Markdown and CSV, and deletes a collection', async () => {
+    await withPage(async (page) => {
+      await page.goto(`${baseUrl}/`)
+      await page.waitForFunction(() => {
+        const button = document.querySelector<HTMLButtonElement>('.home-submit')
+        return button?.disabled === false
+      })
+      await page.getByLabel('Links').fill('https://one.test\nhttps://two.test\nhttps://three.test')
+      await page.getByRole('button', { name: 'Start comparing' }).click()
+      await page.waitForURL(/\/collections\/[^/]+\/compare$/)
+
+      // Record one vote, then mark the current left site unavailable.
+      await page.getByRole('button', { name: /^Left/ }).click()
+      await page.locator('.comparison-context-count').getByText('1 comparison').waitFor()
+      const unavailableDomain = await page.locator('.site-status-left a').innerText()
+      await page.locator('.site-status-left button').click()
+      await page.locator('.comparison-hint').getByText('Site removed from comparisons').waitFor()
+
+      // Go to Ranking, export Markdown & CSV, and restore the unavailable site in place.
+      await page.locator('.comparison-context').click()
+      await page.waitForURL(/\/collections\/[^/]+$/)
+      await page.getByRole('link', { name: 'Ranking' }).click()
+      await page.locator('.ranking-table').waitFor()
+
+      const mdDownloadPromise = page.waitForEvent('download')
+      await page.getByRole('button', { name: 'Export ranking as Markdown' }).click()
+      const mdDownload = await mdDownloadPromise
+      expect(mdDownload.suggestedFilename()).toBe('untitled-collection-ranking.md')
+
+      const csvDownloadPromise = page.waitForEvent('download')
+      await page.getByRole('button', { name: 'Export ranking as CSV' }).click()
+      const csvDownload = await csvDownloadPromise
+      expect(csvDownload.suggestedFilename()).toBe('untitled-collection-ranking.csv')
+
+      await page.getByRole('button', { name: `Restore ${unavailableDomain}` }).click()
+      await page.waitForFunction(() => document.querySelectorAll('tr.is-unavailable').length === 0)
+
+      // Mark unavailable again, then remove it from the Collection settings panel and delete the collection.
+      await page.getByRole('link', { name: 'Compare' }).click()
+      await page.locator('[data-comparison]').waitFor()
+      const removedDomain = await page.locator('.site-status-left a').innerText()
+      await page.locator('.site-status-left button').click()
+      await page.locator('.comparison-hint').getByText('Site removed from comparisons').waitFor()
+
+      await page.locator('.comparison-context').click()
+      await page.waitForURL(/\/collections\/[^/]+$/)
+      await page.getByText('Unavailable websites (1)').click()
+      await page.locator('.unavailable-item').getByText(removedDomain).waitFor()
+      await page.locator('.unavailable-item').getByRole('button', { name: 'Remove' }).click()
+      await page.waitForFunction(() => document.querySelectorAll('.unavailable-item').length === 0)
+
+      await page.locator('.workspace-settings summary', { hasText: 'Delete collection' }).click()
+      await page.getByRole('button', { name: 'Delete collection' }).click()
+      await page.waitForURL(`${baseUrl}/`)
+      expect(await page.locator('.home-library-list a').count()).toBe(0)
+    })
+  })
 })
