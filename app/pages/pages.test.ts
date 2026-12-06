@@ -183,7 +183,7 @@ describe('Page & component state machines (HtmlScene)', () => {
         .expect(HtmlLocator.role('button', { name: 'Deleting…' }))
         .toBeDisabled()
         .expectExact(DeleteCollection)
-        .resolve(DeleteCollection, true)
+        .resolve(DeleteCollection, [])
         .expectExact(Router.Push)
         .resolve(Router.Push, 'navigated')
     }).pipe(Effect.scoped, Effect.runSync)

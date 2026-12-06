@@ -316,15 +316,23 @@ export class DeleteCollection extends Command.Service<DeleteCollection>()(
   'library/DeleteCollection',
   {
     args: { collectionId: Schema.String },
-    success: Schema.Boolean,
+    success: Schema.Array(CollectionSummary),
     error: LibraryError,
+    optimistic: ({ collectionId }) => [
+      CollectionsQuery.patch({}, (collections) =>
+        collections.filter((collection) => collection.id !== collectionId),
+      ),
+    ],
     invalidates: ({ collectionId }) => [
       CollectionsQuery,
       CollectionQuery.entry({ collectionId }),
       RankingQuery.entry({ collectionId }),
       ComparisonQuery.entry({ collectionId }),
     ],
-    writes: (_deleted, { collectionId }) => [CollectionQuery.set({ collectionId }, null)],
+    writes: (collections, { collectionId }) => [
+      CollectionQuery.set({ collectionId }, null),
+      CollectionsQuery.set({}, collections),
+    ],
   },
 ) {
   static readonly layer = this.toLayer(
@@ -332,9 +340,13 @@ export class DeleteCollection extends Command.Service<DeleteCollection>()(
       const library = yield* LocalLibrary
       const sync = yield* LibrarySync
       return ({ collectionId }: { readonly collectionId: string }) =>
-        library
-          .deleteCollection(collectionId)
-          .pipe(Effect.tap((deleted) => (deleted ? sync.notify : Effect.void)))
+        Effect.gen(function* () {
+          const deleted = yield* library.deleteCollection(collectionId)
+          if (deleted) {
+            yield* sync.notify
+          }
+          return yield* library.listCollections()
+        })
     }),
   )
 }

@@ -220,7 +220,7 @@ export const CollectionPage = Html.component({
                         ),
                     ),
                   h.div.class('workspace-settings').children(
-                    h.details(
+                    h.details.key('rename').children(
                       h.summary('Rename collection'),
                       h.form
                         .class('compact-form')
@@ -244,7 +244,7 @@ export const CollectionPage = Html.component({
                             .children(renaming ? 'Saving…' : 'Rename'),
                         ),
                     ),
-                    h.details(
+                    h.details.key('add-websites').children(
                       h.summary('Add websites'),
                       h.form
                         .class('compact-form vertical-form')
@@ -269,7 +269,7 @@ export const CollectionPage = Html.component({
                         ),
                     ),
                     collection.unavailableCount > 0 &&
-                      h.details(
+                      h.details.key('unavailable-websites').children(
                         h.summary(`Unavailable websites (${collection.unavailableCount})`),
                         h.div.class('unavailable-list').children(
                           unavailableSites.map((site) => {
@@ -301,7 +301,7 @@ export const CollectionPage = Html.component({
                           }),
                         ),
                       ),
-                    h.details(
+                    h.details.key('delete-collection').children(
                       h.summary('Delete collection'),
                       h.div.class('compact-form vertical-form settings-danger').children(
                         h.p(
