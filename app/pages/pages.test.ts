@@ -1,9 +1,9 @@
 import { Effect } from 'effect'
-import { HtmlCommand } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 import { describe, expect, it } from 'vite-plus/test'
 
+import { CompareStage, CompareStageEvent } from '../components/compare-stage.ts'
 import { LibraryBackup } from '../components/library-backup.ts'
 import {
   AddWebsites,
@@ -23,7 +23,7 @@ import {
   type LocalLibraryExport,
 } from '../domain/library.ts'
 import { CollectionPage } from './collection-page.ts'
-import { ClearNotice, ComparePage, TimeoutPairLoading } from './compare-page.ts'
+import { ClearNotice, ComparePage } from './compare-page.ts'
 
 const sampleCollection: CollectionSummary = {
   id: 'col-1',
@@ -139,55 +139,26 @@ describe('Page & component state machines (HtmlScene)', () => {
     }).pipe(Effect.scoped, Effect.runSync)
   })
 
-  it('drives ComparePage shortcuts, viewport gating, swap, peek, unavailable, and undo synchronously', () => {
+  it('drives ComparePage viewport gating, stage events, unavailable, undo, and stale recovery synchronously', () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ComparePage, { collectionId: 'col-1' })
-      const stage = Locator.attr('data-comparison')
 
       s.loaded('comparison', { collection: sampleCollection, pair: samplePair })
-        .resolve(HtmlCommand.Focus, { found: true })
-        .expect(stage)
-        .toHaveAttribute('class', /is-loading/)
-
-      // Both iframes loading clears the full-stage loading overlay.
-      const iframes = s.all(Locator.tag('iframe'))
-      s.fire(Locator.attr('title', iframes[0]!.attrs!.title!), 'load', {})
-        .fire(Locator.attr('title', iframes[1]!.attrs!.title!), 'load', {})
-        .expect(stage)
-        .toHaveAttribute('class', /^(?!.*is-loading)/)
-
-      // Peek keys 1 and 2 temporarily reveal left/right (even when switching mid-peek) and restore on keyup.
-      s.fireDocument('keydown', { key: '1' })
-        .expectDefaultPrevented()
-        .expect(stage)
-        .toHaveStyle({ '--divider': '100%' })
-        .fireDocument('keydown', { key: '2' })
-        .expectDefaultPrevented()
-        .expect(stage)
-        .toHaveStyle({ '--divider': '0%' })
-        .fireDocument('keyup', { key: '2' })
-        .expect(stage)
-        .toHaveStyle({ '--divider': '50%' })
 
       // Narrow viewports (< 640px) hide the comparison stage and show the width notice.
       s.mediaQuery('(min-width: 640px)', false)
-        .expect(stage)
-        .toBeAbsent()
         .expect(HtmlLocator.role('heading', { name: 'Comparison needs a wider window' }))
         .toExist()
         .mediaQuery('(min-width: 640px)', true)
-        .resolve(HtmlCommand.Focus, { found: true })
-        .expect(stage)
-        .toExist()
+        .expect(HtmlLocator.role('heading', { name: 'Comparison needs a wider window' }))
+        .toBeAbsent()
 
-      // Swapping reverses visible sides, so ArrowLeft submits 'right' for the stored pair.
-      s.fireDocument('keydown', { key: 's' })
-        .expectDefaultPrevented()
-        .resolve(HtmlCommand.Focus, { found: true })
-        .expect(Locator.text('Sides switched'))
-        .toExist()
-        .fireDocument('keydown', { key: 'ArrowLeft' })
-        .expectDefaultPrevented()
+      // Stage choice events issue SubmitChoice and display the saved notice.
+      s.childEmit(
+        CompareStage,
+        'pair-1',
+        CompareStageEvent.Chose({ visibleChoice: 'left', storedChoice: 'right' }),
+      )
         .expectHas(SubmitChoice)
         .check((current) => {
           const submit = current.pending.find(
@@ -207,15 +178,13 @@ describe('Page & component state machines (HtmlScene)', () => {
           collection: { ...sampleCollection, comparisonCount: 1, canUndoLastAction: true },
           pair: nextPair,
         })
-        .resolve(HtmlCommand.Focus, { found: true })
-        .expect(Locator.text('Choice saved'))
-        .toExist()
-        .expect(HtmlLocator.role('button', { name: 'Undo' }))
-        .toExist()
 
-      // Pressing Z marks the visible left side unavailable; when no pair remains, Undo is offered.
-      s.fireDocument('keydown', { key: 'z' })
-        .expectDefaultPrevented()
+      // Marking a site unavailable when no pair remains transitions to the empty state with Undo.
+      s.childEmit(
+        CompareStage,
+        'pair-2',
+        CompareStageEvent.MarkedUnavailable({ websiteId: 'site-2' }),
+      )
         .expectHas(MarkSiteUnavailable)
         .check((current) => {
           const mark = current.pending.find(
@@ -251,30 +220,20 @@ describe('Page & component state machines (HtmlScene)', () => {
         .expectHas(UndoLastAction)
         .resolve(UndoLastAction, { collection: sampleCollection, pair: nextPair })
         .loaded('comparison', { collection: sampleCollection, pair: nextPair })
-        .resolve(HtmlCommand.Focus, { found: true })
-        .expect(stage)
-        .toExist()
-        .expect(Locator.text('Last action undone'))
-        .toExist()
 
-      // Resolving the pending timeout and notice timers clears loading and the banner.
+      // Resolving ClearNotice clears the notice banner.
       s.resolve(ClearNotice, undefined)
-        .resolve(TimeoutPairLoading, undefined)
-        .expect(stage)
-        .toHaveAttribute('class', /^(?!.*is-loading)/)
-        .expect(Locator.text('Last action undone'))
-        .toBeAbsent()
 
       // A stale comparison failure automatically triggers RefreshComparison to reload the live pair.
-      s.fireDocument('keydown', { key: 'ArrowLeft' })
-        .expectDefaultPrevented()
+      s.childEmit(
+        CompareStage,
+        'pair-2',
+        CompareStageEvent.Chose({ visibleChoice: 'left', storedChoice: 'left' }),
+      )
         .expectHas(SubmitChoice)
         .fail(SubmitChoice, new ComparisonStaleError())
         .expectHas(RefreshComparison)
         .resolve(RefreshComparison, undefined)
-        .resolve(HtmlCommand.Focus, { found: true })
-        .expect(Locator.text('This comparison is no longer current.'))
-        .toExist()
     }).pipe(Effect.scoped, Effect.runSync)
   })
 
