@@ -274,11 +274,12 @@ describe('Site by Site Effect UI app', () => {
     )
   })
 
-  it('creates a pasted collection on Home, navigates to Compare, records a vote, and shows Ranking', async () => {
+  it('creates a pasted collection on Home, navigates to Compare, records a vote, exports Ranking, and deletes it', async () => {
     const dbLayer = makeTestDbLayer()
     const layers = Layer.mergeAll(
       TestHost.layer(),
       noopHtmlHost,
+      TestFiles.layer,
       Router.memory({ routes: AppRoute, url: '/' }),
       makeLibraryLayer(dbLayer),
       dbLayer,
@@ -332,6 +333,19 @@ describe('Site by Site Effect UI app', () => {
         yield* waitUntil(() => play.root.all(Locator.tag('table')).length > 0)
         yield* play.expect(Locator.text('alpha.test')).toExist()
         yield* play.expect(Locator.text('beta.test')).toExist()
+
+        yield* play.click(HtmlLocator.role('button', { name: 'Export ranking as Markdown' }))
+        yield* play.click(HtmlLocator.role('button', { name: 'Export ranking as CSV' }))
+        yield* TestHost.settle
+        const downloads = yield* TestFiles.downloads
+        expect(downloads.map((file) => file.name)).toEqual([
+          'untitled-collection-ranking.md',
+          'untitled-collection-ranking.csv',
+        ])
+        expect(yield* Effect.promise(() => downloads[0]!.text())).toContain('# Untitled collection')
+        expect(yield* Effect.promise(() => downloads[1]!.text())).toContain(
+          'rank,domain,url,score,comparisons,wins,losses,skips,status',
+        )
 
         yield* router.navigate(collectionHref(collectionId))
         yield* waitUntil(

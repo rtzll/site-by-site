@@ -29,7 +29,7 @@ import {
 } from '../domain/library.ts'
 import { CollectionPage } from './collection-page.ts'
 import { ClearNotice, ComparePage } from './compare-page.ts'
-import { RankingPage } from './ranking-page.ts'
+import { ExportRanking, RankingPage } from './ranking-page.ts'
 
 const sampleCollection: CollectionSummary = {
   id: 'col-1',
@@ -316,7 +316,7 @@ describe('Page & component state machines (HtmlScene)', () => {
     }).pipe(Effect.scoped, Effect.runSync)
   })
 
-  it('allows restoring and removing unavailable sites directly from RankingPage', () => {
+  it('allows restoring/removing unavailable sites and exporting rankings from RankingPage', () => {
     Effect.gen(function* () {
       const rankedCollection = {
         ...sampleCollection,
@@ -330,6 +330,24 @@ describe('Page & component state machines (HtmlScene)', () => {
         collection: rankedCollection,
         ranking: [sampleBackup.websites[0]!, unavailableSite],
       })
+        .click(HtmlLocator.role('button', { name: 'Export ranking as Markdown' }))
+        .expectExact(ExportRanking)
+        .check((current) => {
+          expect(current.pending[0]!.command.args).toMatchObject({
+            collectionName: 'Design references',
+            format: 'markdown',
+          })
+        })
+        .resolve(ExportRanking, undefined)
+        .click(HtmlLocator.role('button', { name: 'Export ranking as CSV' }))
+        .expectExact(ExportRanking)
+        .check((current) => {
+          expect(current.pending[0]!.command.args).toMatchObject({
+            collectionName: 'Design references',
+            format: 'csv',
+          })
+        })
+        .resolve(ExportRanking, undefined)
         .click(HtmlLocator.role('button', { name: 'Restore beta.test' }))
         .expectExact(RestoreSite)
         .resolve(RestoreSite, { ...rankedCollection, availableCount: 2, unavailableCount: 0 })

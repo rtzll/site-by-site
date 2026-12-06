@@ -1,19 +1,39 @@
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Head, UiSchema } from 'effect/ui'
-import { Html, HtmlHead } from 'effect/ui/html'
+import { Html, HtmlFiles, HtmlHead } from 'effect/ui/html'
 
 import { LoadingPage, MissingCollection } from '../components/shared.ts'
 import { RankingQuery, RemoveSite, RestoreSite } from '../data/library-queries.ts'
-import { formatLibraryError } from '../domain/library.ts'
+import { WebsiteRecord, formatLibraryError } from '../domain/library.ts'
+import { RankingExportFormat, formatRankingExport } from '../domain/ranking-export.ts'
 import { collectionHref, compareHref, homeHref } from '../routes.ts'
 
 const Message = UiSchema.TaggedEnum({
+  ClickedExport: { format: RankingExportFormat },
   ClickedRestoreSite: { websiteId: Schema.String },
   ClickedRemoveSite: { websiteId: Schema.String },
   UpdatedSite: {},
   FailedAction: { message: Schema.String },
 })
+
+export const ExportRanking = Command.make(
+  'ranking/Export',
+  {
+    args: {
+      collectionName: Schema.String,
+      ranking: Schema.Array(WebsiteRecord),
+      format: RankingExportFormat,
+    },
+    group: ['format'],
+  },
+  ({ collectionName, format, ranking }) => {
+    const exported = formatRankingExport(collectionName, ranking, format)
+    return HtmlFiles.download(
+      new File([exported.content], exported.filename, { type: exported.mimeType }),
+    )
+  },
+)
 
 export const RankingPage = Html.component({
   name: 'RankingPage',
@@ -32,6 +52,22 @@ export const RankingPage = Html.component({
 }).make({
   init: () => ({ error: null }),
   update: {
+    ClickedExport: ($, { format }) => {
+      if (
+        !AsyncResult.isSuccess($.queries.ranking) ||
+        $.queries.ranking.value.collection === null
+      ) {
+        return $.model
+      }
+      const { collection, ranking } = $.queries.ranking.value
+      return $.evolve({ error: null }).run(
+        ExportRanking.make({
+          collectionName: collection.name,
+          ranking,
+          format,
+        }).pipe(Command.asNoop),
+      )
+    },
     ClickedRestoreSite: ($, { websiteId }) => {
       if (
         !AsyncResult.isSuccess($.queries.ranking) ||
@@ -118,6 +154,18 @@ export const RankingPage = Html.component({
                           .class('workspace-controls')
                           .attr('aria-label', 'Ranking actions')
                           .children(
+                            h.button
+                              .class('workspace-control-secondary')
+                              .attrs({ type: 'button', 'aria-label': 'Export ranking as Markdown' })
+                              .disabled(h.isRunning(ExportRanking, { format: 'markdown' }))
+                              .on('click', Message.ClickedExport({ format: 'markdown' }))
+                              .children('Markdown'),
+                            h.button
+                              .class('workspace-control-secondary')
+                              .attrs({ type: 'button', 'aria-label': 'Export ranking as CSV' })
+                              .disabled(h.isRunning(ExportRanking, { format: 'csv' }))
+                              .on('click', Message.ClickedExport({ format: 'csv' }))
+                              .children('CSV'),
                             h.a.attr('href', compareHref(collection.id)).children('Compare'),
                           ),
                     ),
