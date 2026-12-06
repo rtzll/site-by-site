@@ -1156,6 +1156,16 @@ h2 {
   flex-direction: column;
 }
 
+.settings-danger p {
+  color: var(--muted);
+  font-size: var(--workspace-type);
+  line-height: 1.5;
+}
+
+.workspace-control-danger {
+  color: var(--accent-dark);
+}
+
 .workspace-state {
   display: grid;
   width: min(100%, 30rem);

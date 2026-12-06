@@ -1,12 +1,17 @@
 import { Schema } from 'effect'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Head, UiSchema } from 'effect/ui'
+import { Command, Head, Router, UiSchema } from 'effect/ui'
 import { Html, HtmlHead } from 'effect/ui/html'
 
-import { LoadingPage, MissingCollection } from '../components/shared.ts'
-import { AddWebsites, CollectionQuery, RenameCollection } from '../data/library-queries.ts'
+import { countLabel, LoadingPage, MissingCollection } from '../components/shared.ts'
+import {
+  AddWebsites,
+  CollectionQuery,
+  DeleteCollection,
+  RenameCollection,
+} from '../data/library-queries.ts'
 import { formatLibraryError } from '../domain/library.ts'
-import { compareHref, homeHref, rankingHref } from '../routes.ts'
+import { AppRoute, compareHref, homeHref, rankingHref } from '../routes.ts'
 import { extractUrls } from '../utils/urls.ts'
 
 const Message = UiSchema.TaggedEnum({
@@ -16,6 +21,8 @@ const Message = UiSchema.TaggedEnum({
   ChangedAddUrlsDraft: { value: Schema.String },
   SubmittedAddWebsites: { urls: Schema.String },
   AddedWebsites: {},
+  ClickedDeleteCollection: {},
+  DeletedCollection: {},
   FailedAction: { message: Schema.String },
 })
 
@@ -86,6 +93,23 @@ export const CollectionPage = Html.component({
       )
     },
     AddedWebsites: ($) => $.evolve({ addUrlsDraft: '' }),
+    ClickedDeleteCollection: ($) => {
+      if (!AsyncResult.isSuccess($.queries.collection) || $.queries.collection.value === null) {
+        return $.model
+      }
+      return $.evolve({ error: null }).run(
+        DeleteCollection.make({ collectionId: $.queries.collection.value.id }).pipe(
+          Command.match({
+            onSuccess: () => Message.DeletedCollection(),
+            onFailure: (error) =>
+              Message.FailedAction({
+                message: formatLibraryError(error, 'The collection could not be deleted.'),
+              }),
+          }),
+        ),
+      )
+    },
+    DeletedCollection: ($) => $.run(Router.push(AppRoute, AppRoute.Home()).pipe(Command.asNoop)),
     FailedAction: ($, { message }) => $.evolve({ error: message }),
   },
   head: () => [
@@ -96,7 +120,8 @@ export const CollectionPage = Html.component({
   view: (h, model) => {
     const renaming = h.isRunning(RenameCollection)
     const adding = h.isRunning(AddWebsites)
-    const working = renaming || adding
+    const deleting = h.isRunning(DeleteCollection)
+    const working = renaming || adding || deleting
 
     return h.div.class('app-shell workspace-shell').children(
       h.main.class('workspace-main isolate').children(
@@ -196,6 +221,22 @@ export const CollectionPage = Html.component({
                             .disabled(working)
                             .children(adding ? 'Saving…' : 'Add websites'),
                         ),
+                    ),
+                    h.details(
+                      h.summary('Delete collection'),
+                      h.div.class('compact-form vertical-form settings-danger').children(
+                        h.p(
+                          `Remove “${collection.name}” along with its ${countLabel(collection.websiteCount, 'website')} and ${countLabel(collection.comparisonCount, 'comparison')} from this browser. This cannot be undone.`,
+                        ),
+                        h.button
+                          .class(
+                            'workspace-control workspace-control-secondary workspace-control-danger',
+                          )
+                          .attr('type', 'button')
+                          .disabled(working)
+                          .on('click', Message.ClickedDeleteCollection())
+                          .children(deleting ? 'Deleting…' : 'Delete collection'),
+                      ),
                     ),
                   ),
                 ],

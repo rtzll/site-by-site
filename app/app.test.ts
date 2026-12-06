@@ -331,6 +331,14 @@ describe('Site by Site Effect UI app', () => {
         yield* waitUntil(() => play.root.all(Locator.tag('table')).length > 0)
         yield* play.expect(Locator.text('alpha.test')).toExist()
         yield* play.expect(Locator.text('beta.test')).toExist()
+
+        yield* router.navigate(collectionHref(collectionId))
+        yield* waitUntil(
+          () => play.root.all(HtmlLocator.role('button', { name: 'Delete collection' })).length > 0,
+        )
+        yield* play.click(HtmlLocator.role('button', { name: 'Delete collection' }))
+        yield* waitUntil(() => router.location().url === '/')
+        expect(yield* library.listCollections()).toEqual([])
       }).pipe(Effect.scoped, Effect.provide(layers)),
     )
   })

@@ -312,6 +312,33 @@ export class RenameCollection extends Command.Service<RenameCollection>()(
   )
 }
 
+export class DeleteCollection extends Command.Service<DeleteCollection>()(
+  'library/DeleteCollection',
+  {
+    args: { collectionId: Schema.String },
+    success: Schema.Boolean,
+    error: LibraryError,
+    invalidates: ({ collectionId }) => [
+      CollectionsQuery,
+      CollectionQuery.entry({ collectionId }),
+      RankingQuery.entry({ collectionId }),
+      ComparisonQuery.entry({ collectionId }),
+    ],
+    writes: (_deleted, { collectionId }) => [CollectionQuery.set({ collectionId }, null)],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const library = yield* LocalLibrary
+      const sync = yield* LibrarySync
+      return ({ collectionId }: { readonly collectionId: string }) =>
+        library
+          .deleteCollection(collectionId)
+          .pipe(Effect.tap((deleted) => (deleted ? sync.notify : Effect.void)))
+    }),
+  )
+}
+
 export class AddWebsites extends Command.Service<AddWebsites>()('library/AddWebsites', {
   args: { collectionId: Schema.String, websites: Schema.Array(ImportedUrl) },
   success: Schema.NullOr(CollectionSummary),
@@ -498,6 +525,7 @@ const LibraryHandlers = Layer.mergeAll(
   ExportBackup.layer,
   RestoreBackup.layer,
   RenameCollection.layer,
+  DeleteCollection.layer,
   AddWebsites.layer,
   SubmitChoice.layer,
   MarkSiteUnavailable.layer,
@@ -527,6 +555,7 @@ export const LibraryServer = Layer.mergeAll(
     ExportBackup.layer,
     RestoreBackup.layer,
     RenameCollection.layer,
+    DeleteCollection.layer,
     AddWebsites.layer,
     SubmitChoice.layer,
     MarkSiteUnavailable.layer,

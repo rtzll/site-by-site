@@ -38,6 +38,7 @@ export interface LocalLibraryApi {
     collectionId: string,
     name: string,
   ) => Effect.Effect<CollectionSummary | null, LibraryError>
+  readonly deleteCollection: (collectionId: string) => Effect.Effect<boolean, LibraryError>
   readonly listCollections: () => Effect.Effect<readonly CollectionSummary[], LibraryError>
   readonly getCollection: (
     collectionId: string,
@@ -403,6 +404,38 @@ export function makeLocalLibrary(
           return updated ? yield* summarize(database, updated) : null
         }).pipe(Effect.withSpan('library.renameCollection')),
 
+      deleteCollection: (collectionId) =>
+        Effect.gen(function* () {
+          const database = yield* getDatabase
+          return yield* tryStorage('deleteCollection', async () => {
+            const transaction = database.transaction(
+              ['collections', 'websites', 'comparisons'],
+              'readwrite',
+            )
+            const collectionStore = transaction.objectStore('collections')
+            const existing = await collectionStore.get(collectionId)
+            if (!existing) {
+              await transaction.done
+              return false
+            }
+
+            const websiteStore = transaction.objectStore('websites')
+            const comparisonStore = transaction.objectStore('comparisons')
+            const [websiteKeys, comparisonKeys] = await Promise.all([
+              websiteStore.index('by-collection').getAllKeys(collectionId),
+              comparisonStore.index('by-collection').getAllKeys(collectionId),
+            ])
+
+            await Promise.all([
+              collectionStore.delete(collectionId),
+              ...websiteKeys.map((key) => websiteStore.delete(key)),
+              ...comparisonKeys.map((key) => comparisonStore.delete(key)),
+            ])
+            await transaction.done
+            return true
+          })
+        }).pipe(Effect.withSpan('library.deleteCollection')),
+
       listCollections: () =>
         Effect.gen(function* () {
           const database = yield* getDatabase
@@ -726,6 +759,7 @@ export class LocalLibrary extends Context.Service<LocalLibrary, LocalLibraryApi>
     createCollection: () => Effect.fail(serverOnlyError),
     addWebsites: () => Effect.fail(serverOnlyError),
     renameCollection: () => Effect.fail(serverOnlyError),
+    deleteCollection: () => Effect.fail(serverOnlyError),
     listCollections: () => Effect.fail(serverOnlyError),
     getCollection: () => Effect.fail(serverOnlyError),
     getNextPair: () => Effect.fail(serverOnlyError),

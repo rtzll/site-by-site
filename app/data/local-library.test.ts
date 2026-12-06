@@ -364,6 +364,47 @@ describe('LocalLibrary (Effect)', () => {
       }),
     )
   })
+
+  it('deletes a collection with its websites and comparisons without affecting others', async () => {
+    await runLibrary(
+      Effect.gen(function* () {
+        const library = yield* LocalLibrary
+        const target = yield* library.createCollection({
+          name: 'Delete me',
+          sourceType: 'paste',
+          websites: [
+            { inputUrl: 'https://a.test', normalizedUrl: 'https://a.test/', domain: 'a.test' },
+            { inputUrl: 'https://b.test', normalizedUrl: 'https://b.test/', domain: 'b.test' },
+          ],
+        })
+        const kept = yield* library.createCollection({
+          name: 'Keep me',
+          sourceType: 'paste',
+          websites: [
+            { inputUrl: 'https://c.test', normalizedUrl: 'https://c.test/', domain: 'c.test' },
+            { inputUrl: 'https://d.test', normalizedUrl: 'https://d.test/', domain: 'd.test' },
+          ],
+        })
+        const pair = yield* library.getNextPair(target.id)
+        yield* library.recordChoice({
+          collectionId: target.id,
+          pairId: pair!.id,
+          choice: 'left',
+        })
+
+        expect(yield* library.deleteCollection('missing-id')).toBe(false)
+        expect(yield* library.deleteCollection(target.id)).toBe(true)
+        expect(yield* library.getCollection(target.id)).toBeNull()
+        expect(yield* library.getRanking(target.id)).toEqual([])
+        expect((yield* library.listCollections()).map((c) => c.id)).toEqual([kept.id])
+
+        const exported = yield* library.exportData()
+        expect(exported.collections.map((c) => c.id)).toEqual([kept.id])
+        expect(exported.websites).toHaveLength(2)
+        expect(exported.comparisons).toHaveLength(0)
+      }),
+    )
+  })
 })
 
 function pickRankingFields(site: {

@@ -1,4 +1,5 @@
 import { Effect } from 'effect'
+import { Router } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 import { describe, expect, it } from 'vite-plus/test'
@@ -7,6 +8,7 @@ import { CompareStage, CompareStageEvent } from '../components/compare-stage.ts'
 import { LibraryBackup } from '../components/library-backup.ts'
 import {
   AddWebsites,
+  DeleteCollection,
   ExportBackup,
   MarkSiteUnavailable,
   RefreshComparison,
@@ -136,6 +138,15 @@ describe('Page & component state machines (HtmlScene)', () => {
         .resolve(AddWebsites, { ...sampleCollection, websiteCount: 3, availableCount: 3 })
         .expect(HtmlLocator.label('Website links'))
         .toHaveValue('')
+
+      // Deleting issues DeleteCollection, shows Deleting… via h.isRunning, and navigates home.
+      s.click(HtmlLocator.role('button', { name: 'Delete collection' }))
+        .expect(HtmlLocator.role('button', { name: 'Deleting…' }))
+        .toBeDisabled()
+        .expectExact(DeleteCollection)
+        .resolve(DeleteCollection, true)
+        .expectExact(Router.Push)
+        .resolve(Router.Push, 'navigated')
     }).pipe(Effect.scoped, Effect.runSync)
   })
 
