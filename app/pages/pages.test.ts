@@ -156,12 +156,16 @@ describe('Page & component state machines (HtmlScene)', () => {
         .expect(stage)
         .toHaveAttribute('class', /^(?!.*is-loading)/)
 
-      // Peek keys 1 and 2 temporarily reveal left/right and restore on keyup.
+      // Peek keys 1 and 2 temporarily reveal left/right (even when switching mid-peek) and restore on keyup.
       s.fireDocument('keydown', { key: '1' })
         .expectDefaultPrevented()
         .expect(stage)
         .toHaveStyle({ '--divider': '100%' })
-        .fireDocument('keyup', { key: '1' })
+        .fireDocument('keydown', { key: '2' })
+        .expectDefaultPrevented()
+        .expect(stage)
+        .toHaveStyle({ '--divider': '0%' })
+        .fireDocument('keyup', { key: '2' })
         .expect(stage)
         .toHaveStyle({ '--divider': '50%' })
 

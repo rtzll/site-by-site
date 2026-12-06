@@ -12,7 +12,7 @@ export interface SelectedPair {
 }
 
 export function pairKey(firstId: string, secondId: string): string {
-  return [firstId, secondId].sort().join(':')
+  return [firstId, secondId].toSorted().join(':')
 }
 
 export function selectPair(

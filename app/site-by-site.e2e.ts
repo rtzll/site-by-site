@@ -27,7 +27,7 @@ async function findOpenPort(): Promise<number> {
 
 async function waitForServer(url: string, timeoutMs = 20_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
+  const probe = async (): Promise<void> => {
     try {
       const response = await fetch(url)
       if (response.ok) {
@@ -36,9 +36,13 @@ async function waitForServer(url: string, timeoutMs = 20_000): Promise<void> {
     } catch {
       // Server is still starting.
     }
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out waiting for built Worker at ${url}`)
+    }
     await new Promise((resolve) => setTimeout(resolve, 200))
+    return probe()
   }
-  throw new Error(`Timed out waiting for dev server at ${url}`)
+  return probe()
 }
 
 async function withPage(run: (page: Page) => Promise<void>) {
@@ -277,17 +281,21 @@ describe('saved collection navigation (e2e)', () => {
       ).toBe('dark')
       expect(await page.locator('body').innerText()).not.toMatch(/Two available sites are needed/)
 
-      for (const [name, shortcut, keycap] of [
-        ['Left', 'ArrowLeft', '←'],
-        ['Swap', 's', 'S'],
-        ['Skip', 'ArrowDown', '↓'],
-        ['Right', 'ArrowRight', '→'],
-      ] as const) {
-        const control = page.getByRole('button', { name, exact: true })
-        expect(await control.getAttribute('aria-keyshortcuts')).toBe(shortcut)
-        expect(await control.locator('kbd').innerText()).toBe(keycap)
-        expect(await control.locator('kbd').getAttribute('aria-hidden')).toBe('true')
-      }
+      await Promise.all(
+        (
+          [
+            ['Left', 'ArrowLeft', '←'],
+            ['Swap', 's', 'S'],
+            ['Skip', 'ArrowDown', '↓'],
+            ['Right', 'ArrowRight', '→'],
+          ] as const
+        ).map(async ([name, shortcut, keycap]) => {
+          const control = page.getByRole('button', { name, exact: true })
+          expect(await control.getAttribute('aria-keyshortcuts')).toBe(shortcut)
+          expect(await control.locator('kbd').innerText()).toBe(keycap)
+          expect(await control.locator('kbd').getAttribute('aria-hidden')).toBe('true')
+        }),
+      )
       expect(await page.locator('.site-status-left button').getAttribute('aria-keyshortcuts')).toBe(
         'z',
       )
@@ -424,12 +432,22 @@ describe('saved collection navigation (e2e)', () => {
           .getByRole('columnheader', { name: 'Comparisons' })
           .evaluate((element) => getComputedStyle(element).textAlign),
       ).toBe('right')
-      for (const cell of await page.locator('.numeric-cell').all()) {
-        expect(await cell.evaluate((element) => getComputedStyle(element).textAlign)).toBe('right')
-      }
-      for (const cell of await page.locator('.rank-position').all()) {
-        expect(await cell.evaluate((element) => getComputedStyle(element).textAlign)).toBe('right')
-      }
+      const numericCells = await page.locator('.numeric-cell').all()
+      await Promise.all(
+        numericCells.map(async (cell) => {
+          expect(await cell.evaluate((element) => getComputedStyle(element).textAlign)).toBe(
+            'right',
+          )
+        }),
+      )
+      const rankPositions = await page.locator('.rank-position').all()
+      await Promise.all(
+        rankPositions.map(async (cell) => {
+          expect(await cell.evaluate((element) => getComputedStyle(element).textAlign)).toBe(
+            'right',
+          )
+        }),
+      )
 
       await page.setViewportSize({ width: 390, height: 844 })
       await page.goto(rankingUrl)
@@ -454,19 +472,21 @@ describe('saved collection navigation (e2e)', () => {
   })
 
   it('keeps missing collection states navigable without global chrome', async () => {
-    await withPage(async (page) => {
-      for (const path of [
+    await Promise.all(
+      [
         '/collections/missing-local-collection',
         '/collections/missing-local-collection/ranking',
         '/collections/missing-local-collection/compare',
-      ]) {
-        await page.goto(`${baseUrl}${path}`)
-        await page.getByRole('heading', { name: 'Collection not found' }).waitFor()
-        expect(await page.locator('.app-header, .header-menu').count()).toBe(0)
-        const returnHome = page.getByRole('link', { name: 'Return home' })
-        expect(await returnHome.getAttribute('href')).toBe('/')
-      }
-    })
+      ].map((path) =>
+        withPage(async (page) => {
+          await page.goto(`${baseUrl}${path}`)
+          await page.getByRole('heading', { name: 'Collection not found' }).waitFor()
+          expect(await page.locator('.app-header, .header-menu').count()).toBe(0)
+          const returnHome = page.getByRole('link', { name: 'Return home' })
+          expect(await returnHome.getAttribute('href')).toBe('/')
+        }),
+      ),
+    )
   })
 
   it('starts and reopens the bundled demo collection and exercises the interactive home preview', async () => {
@@ -793,7 +813,8 @@ describe('saved collection navigation (e2e)', () => {
 
       const downloadPromise = page.waitForEvent('download')
       await page.getByRole('button', { name: 'Export backup' }).click()
-      const backupPath = await (await downloadPromise).path()
+      const download = await downloadPromise
+      const backupPath = await download.path()
       expect(backupPath).toBeTruthy()
 
       await page.getByLabel('Links').fill('https://third.test\nhttps://fourth.test')

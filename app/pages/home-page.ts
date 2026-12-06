@@ -234,6 +234,7 @@ export const HomePage = Html.component({
                       h.input
                         .class('drop-input')
                         .attrs({ type: 'file', name: 'bookmarks', accept: '.html,text/html' })
+                        .value('')
                         .disabled(!libraryReady)
                         .on('change', ({ files }) =>
                           files[0] ? Message.SelectedBookmarkFile({ file: files[0] }) : undefined,

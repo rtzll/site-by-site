@@ -20,6 +20,7 @@ describe('URL importing', () => {
   })
 
   it('rejects unsafe protocols and credentials', () => {
+    // oxlint-disable-next-line eslint/no-script-url
     expect(normalizeUrl('javascript:alert(1)')).toBeNull()
     expect(normalizeUrl('https://name:secret@example.com')).toBeNull()
   })

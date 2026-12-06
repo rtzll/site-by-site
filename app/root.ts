@@ -14,7 +14,7 @@ const Message = UiSchema.TaggedEnum({
   ReceivedCrossTabSync: {},
 })
 
-export const appProps = Effect.map(Router.currentRoute(AppRoute), (route) => ({ route }))
+export const appProps = Router.props(AppRoute)
 
 const prefetchRoutes = Router.prefetch(AppRoute, {
   Home: () => [Router.page(HomePage, {})],

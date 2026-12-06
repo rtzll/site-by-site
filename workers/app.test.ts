@@ -37,22 +37,26 @@ describe('worker SSR routes', () => {
 
   it('renders collection views without knowing their contents', async () => {
     const collectionId = 'local-collection-id'
-    for (const [href, expectedBodyClass, expectedThemeColor] of [
-      [collectionHref(collectionId), 'workspace-body', '#ffffff'],
-      [compareHref(collectionId), 'comparison-body', '#111111'],
-      [rankingHref(collectionId), 'workspace-body', '#ffffff'],
-    ] as const) {
-      const response = await Effect.runPromise(
-        handleRequest(new Request(new URL(href, origin)), assets),
-      )
-      expect(response.status).toBe(200)
-      const html = await response.text()
-      expect(html).toContain('Opening your local library…')
-      expect(html).toContain(`class="${expectedBodyClass}"`)
-      expect(html).toContain(`name="theme-color" content="${expectedThemeColor}"`)
-      expect(html).not.toContain('class="app-header"')
-      expect(html).not.toMatch(/normalizedUrl|inputUrl|https:\/\/example\.com/)
-    }
+    await Promise.all(
+      (
+        [
+          [collectionHref(collectionId), 'workspace-body', '#ffffff'],
+          [compareHref(collectionId), 'comparison-body', '#111111'],
+          [rankingHref(collectionId), 'workspace-body', '#ffffff'],
+        ] as const
+      ).map(async ([href, expectedBodyClass, expectedThemeColor]) => {
+        const response = await Effect.runPromise(
+          handleRequest(new Request(new URL(href, origin)), assets),
+        )
+        expect(response.status).toBe(200)
+        const html = await response.text()
+        expect(html).toContain('Opening your local library…')
+        expect(html).toContain(`class="${expectedBodyClass}"`)
+        expect(html).toContain(`name="theme-color" content="${expectedThemeColor}"`)
+        expect(html).not.toContain('class="app-header"')
+        expect(html).not.toMatch(/normalizedUrl|inputUrl|https:\/\/example\.com/)
+      }),
+    )
   })
 
   it('redirects /index.html permanently to /', async () => {

@@ -23,4 +23,21 @@ describe('bookmark HTML', () => {
       ['Empty folder', 0],
     ])
   })
+
+  it('decodes uppercase hex entities and preserves out-of-range numeric entities', () => {
+    const folders = parseBookmarkHtml(`
+      <DL><p>
+        <DT><H3>Bob&#X27;s &#99999999; Links</H3>
+        <DL><p><DT><A HREF="https://one.test/?a=1&amp;b=2">One</A></DL><p>
+      </DL><p>
+    `)
+
+    expect(folders).toEqual([
+      {
+        name: "Bob's &#99999999; Links",
+        path: "Bob's &#99999999; Links",
+        urls: ['https://one.test/?a=1&b=2'],
+      },
+    ])
+  })
 })

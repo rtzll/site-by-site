@@ -3,7 +3,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Head, UiSchema, type View } from 'effect/ui'
 import { Html, HtmlCommand, HtmlHead, HtmlSubscription } from 'effect/ui/html'
 
-import { clampPercent, countLabel } from '../components/shared.ts'
+import { clampPercent, countLabel, LoadingPage, MissingCollection } from '../components/shared.ts'
 import {
   ComparisonQuery,
   MarkSiteUnavailable,
@@ -90,6 +90,7 @@ export const ComparePage = Html.component({
     mutating: Schema.Boolean,
     dividerPercent: Schema.Number,
     savedDividerPercent: Schema.Number,
+    peeking: Schema.Boolean,
     draggingDivider: Schema.Boolean,
     stageLeft: Schema.Number,
     stageWidth: Schema.Number,
@@ -121,6 +122,7 @@ export const ComparePage = Html.component({
     mutating: false,
     dividerPercent: 50,
     savedDividerPercent: 50,
+    peeking: false,
     draggingDivider: false,
     stageLeft: 0,
     stageWidth: 0,
@@ -142,6 +144,7 @@ export const ComparePage = Html.component({
       const next = $.evolve({
         activePairId: pairId,
         dividerPercent: 50,
+        peeking: false,
         pairLoading: pairId !== null,
         leftLoaded: false,
         rightLoaded: false,
@@ -335,6 +338,7 @@ export const ComparePage = Html.component({
         sidesSwapped: !$.model.sidesSwapped,
         keyboardPaused: false,
         dividerPercent: 50,
+        peeking: false,
         banner: Banner.SwapAck(),
       }).run(
         Command.interrupt(ClearNotice),
@@ -358,14 +362,22 @@ export const ComparePage = Html.component({
     },
     PressedPeek: ($, { side }) =>
       $.evolve({
-        savedDividerPercent: $.model.dividerPercent,
+        savedDividerPercent: $.model.peeking ? $.model.savedDividerPercent : $.model.dividerPercent,
+        peeking: true,
         dividerPercent: side === 'left' ? 100 : 0,
       }),
-    ReleasedPeek: ($) => $.evolve({ dividerPercent: $.model.savedDividerPercent }),
-    WindowBlurred: ($) =>
-      $.model.hasFinePointer && $.model.activePairId !== null && $.model.viewportSupported
-        ? $.run(CheckIframeFocus.make())
+    ReleasedPeek: ($) =>
+      $.model.peeking
+        ? $.evolve({ peeking: false, dividerPercent: $.model.savedDividerPercent })
         : $.model,
+    WindowBlurred: ($) => {
+      const next = $.model.peeking
+        ? $.evolve({ peeking: false, dividerPercent: $.model.savedDividerPercent })
+        : $
+      return $.model.hasFinePointer && $.model.activePairId !== null && $.model.viewportSupported
+        ? next.run(CheckIframeFocus.make())
+        : next.model
+    },
     PausedKeyboard: ($) => $.evolve({ keyboardPaused: true }),
     StartedDrag: ($, { x }) => {
       const nextPercent =
@@ -374,6 +386,7 @@ export const ComparePage = Html.component({
           : $.model.dividerPercent
       return $.evolve({
         draggingDivider: true,
+        peeking: false,
         keyboardPaused: false,
         dividerPercent: nextPercent,
       }).run(
@@ -404,7 +417,7 @@ export const ComparePage = Html.component({
       })
     },
     EndedDrag: ($) => $.evolve({ draggingDivider: false }),
-    ResetDivider: ($) => $.evolve({ dividerPercent: 50 }),
+    ResetDivider: ($) => $.evolve({ dividerPercent: 50, peeking: false }),
   },
   subscriptions: ({ model }) => [
     HtmlSubscription.onMediaQuery('(min-width: 640px)', (supported) =>
@@ -458,13 +471,7 @@ export const ComparePage = Html.component({
     const errorMessage = model.banner._tag === 'Error' ? model.banner.message : null
 
     return AsyncResult.matchWithError(h.queries.comparison, {
-      onInitial: () =>
-        renderState(
-          h.div
-            .class('workspace-state loading-page')
-            .attr('aria-live', 'polite')
-            .children(h.p('Opening your local library…')),
-        ),
+      onInitial: () => renderState(LoadingPage(h)),
       onError: (error) =>
         renderState(
           h.div
@@ -487,15 +494,7 @@ export const ComparePage = Html.component({
         ),
       onSuccess: ({ value: { collection, pair } }) => {
         if (collection === null) {
-          return renderState(
-            h.div
-              .class('workspace-state')
-              .children(
-                h.h1('Collection not found'),
-                h.p('It may have been created in another browser or cleared from this one.'),
-                h.a.class('workspace-control').attr('href', homeHref()).children('Return home'),
-              ),
-          )
+          return renderState(MissingCollection(h))
         }
 
         if (!model.viewportSupported) {
