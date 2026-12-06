@@ -3,9 +3,9 @@
   "private": true,
   "workspaces": {
     "catalog": {
-      "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
+      "vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
       "vitest": "5.1.2",
-      "vite-plus": "1.8.0"
+      "vite-plus": "1.9.0"
     }
   },
   "type": "module",
@@ -34,18 +34,18 @@
     "idb": "^8.0.4"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^1.70.2",
-    "@cloudflare/vitest-plugin": "^1.10.0",
-    "@cloudflare/workers-types": "^5.20261127.1",
+    "@cloudflare/vite-plugin": "^1.72.1",
+    "@cloudflare/vitest-plugin": "^1.10.3",
+    "@cloudflare/workers-types": "^5.20261203.1",
     "@types/node": "^24.19.4",
-    "fake-indexeddb": "^6.2.8",
-    "knip": "^6.48.0",
-    "playwright": "1.65.1",
+    "fake-indexeddb": "^6.2.9",
+    "knip": "^6.52.0",
+    "playwright": "1.65.2",
     "typescript": "^7.0.2",
     "vite": "catalog:",
     "vite-plus": "catalog:",
     "vitest": "catalog:",
-    "wrangler": "^4.169.0"
+    "wrangler": "^4.171.0"
   },
   "overrides": {
     "vite@*": "catalog:",
@@ -54,7 +54,7 @@
   "engines": {
     "node": ">=24.11.0"
   },
-  "packageManager": "pnpm@12.11.2",
+  "packageManager": "pnpm@12.26.0",
   "knip": {
     "entry": [
       "app/styles.css",
