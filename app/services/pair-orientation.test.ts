@@ -1,7 +1,6 @@
-import * as assert from 'remix/assert'
-import { describe, it } from 'remix/test'
+import { describe, expect, it } from 'vite-plus/test'
 
-import type { ComparisonPair } from '../data/local-library.ts'
+import type { ComparisonPair } from '../domain/library.ts'
 import { orientPair, translateVisibleChoice } from './pair-orientation.ts'
 
 const pair: ComparisonPair = {
@@ -12,18 +11,18 @@ const pair: ComparisonPair = {
 
 describe('pair orientation', () => {
   it('swaps the visible sides without changing the pair', () => {
-    assert.deepEqual(orientPair(pair, true), {
+    expect(orientPair(pair, true)).toEqual({
       ...pair,
       left: pair.right,
       right: pair.left,
     })
-    assert.equal(orientPair(pair, false), pair)
+    expect(orientPair(pair, false)).toBe(pair)
   })
 
   it('translates visible choices back to their stored sides', () => {
-    assert.equal(translateVisibleChoice('left', true), 'right')
-    assert.equal(translateVisibleChoice('right', true), 'left')
-    assert.equal(translateVisibleChoice('skip', true), 'skip')
-    assert.equal(translateVisibleChoice('left', false), 'left')
+    expect(translateVisibleChoice('left', true)).toBe('right')
+    expect(translateVisibleChoice('right', true)).toBe('left')
+    expect(translateVisibleChoice('skip', true)).toBe('skip')
+    expect(translateVisibleChoice('left', false)).toBe('left')
   })
 })

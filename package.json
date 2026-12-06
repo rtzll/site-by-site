@@ -1,39 +1,65 @@
 {
   "name": "site-by-site",
   "private": true,
+  "workspaces": {
+    "catalog": {
+      "vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
+      "vitest": "5.1.2",
+      "vite-plus": "1.9.0"
+    }
+  },
   "type": "module",
+  "sideEffects": false,
   "scripts": {
-    "build": "vite build",
-    "build:preview": "CLOUDFLARE_ENV=preview vite build",
-    "check": "pnpm run fmt:check && pnpm run lint && tsc --noEmit && vite build && NODE_ENV=test remix test && NODE_ENV=development remix test",
-    "deploy": "pnpm run build && wrangler deploy",
-    "deploy:preview": "pnpm run build:preview && wrangler deploy",
-    "dev": "NODE_ENV=development node --watch-path=app --watch-path=public --watch-path=server.ts --watch-path=vite.config.ts --import remix/node-tsx server.ts",
-    "fmt": "oxfmt",
-    "fmt:check": "oxfmt --check",
-    "lint": "vp lint -c .oxlintrc.json --type-aware --deny-warnings",
-    "preview": "pnpm run build:preview && vite preview",
-    "start": "NODE_ENV=production node --import remix/node-tsx server.ts",
-    "test": "vite build && NODE_ENV=test remix test && NODE_ENV=development remix test",
-    "typecheck": "tsc --noEmit",
+    "build": "vp build",
+    "build:preview": "CLOUDFLARE_ENV=preview vp build",
+    "check": "vp run fmt:check && vp run lint && vp test run && tsc && knip && vp build",
+    "deploy": "vp build && wrangler deploy",
+    "deploy:preview": "vp run build:preview && wrangler deploy",
+    "dev": "vp dev",
+    "fmt": "vp fmt -c .oxfmtrc.json --write .",
+    "fmt:check": "vp fmt -c .oxfmtrc.json --check .",
+    "knip": "knip",
+    "lint": "vp lint -c .oxlintrc.json .",
+    "lint:fix": "vp lint -c .oxlintrc.json --fix .",
+    "preview": "vp build && wrangler dev --local --config build/server/wrangler.json",
+    "test": "vp test run",
+    "test:e2e": "vp test run --config vitest.e2e.config.ts",
+    "test:watch": "vp test",
+    "typecheck": "tsc",
     "types": "wrangler types --include-runtime=false"
   },
   "dependencies": {
-    "idb": "^8.0.4",
-    "remix": "3.3.0"
+    "effect": "4.2.0",
+    "idb": "^8.0.4"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^1.70.0",
-    "@types/node": "^26.6.6",
-    "fake-indexeddb": "^6.2.8",
-    "oxfmt": "^0.79.0",
-    "playwright": "1.65.1",
+    "@cloudflare/vite-plugin": "^1.72.1",
+    "@cloudflare/vitest-plugin": "^1.10.3",
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@types/node": "^24.19.4",
+    "fake-indexeddb": "^6.2.9",
+    "knip": "^6.52.0",
+    "playwright": "1.65.2",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8",
-    "wrangler": "^4.164.0"
+    "vite": "catalog:",
+    "vite-plus": "catalog:",
+    "vitest": "catalog:",
+    "wrangler": "^4.171.0"
+  },
+  "overrides": {
+    "vite@*": "catalog:",
+    "vitest@*": "catalog:"
   },
   "engines": {
-    "node": ">=24.3.0"
+    "node": ">=24.11.0"
   },
-  "packageManager": "pnpm@12.9.1"
+  "packageManager": "pnpm@12.26.0",
+  "knip": {
+    "entry": [
+      "app/styles.css",
+      "app/site-by-site.e2e.ts",
+      "vitest.e2e.config.ts"
+    ]
+  }
 }

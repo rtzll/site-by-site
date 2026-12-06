@@ -12,7 +12,7 @@ export interface SelectedPair {
 }
 
 export function pairKey(firstId: string, secondId: string): string {
-  return [firstId, secondId].sort().join(':')
+  return [firstId, secondId].toSorted().join(':')
 }
 
 export function selectPair(
@@ -20,22 +20,26 @@ export function selectPair(
   recentPairKeys: ReadonlySet<string>,
   random: () => number = Math.random,
 ): SelectedPair | null {
-  if (websites.length < 2) return null
+  if (websites.length < 2) {
+    return null
+  }
 
-  let candidates: Array<{ first: RankedWebsite; second: RankedWebsite }> = []
+  let candidates: { first: RankedWebsite; second: RankedWebsite }[] = []
   for (let index = 0; index < websites.length; index++) {
     for (let secondIndex = index + 1; secondIndex < websites.length; secondIndex++) {
       candidates.push({ first: websites[index]!, second: websites[secondIndex]! })
     }
   }
 
-  let fresh = candidates.filter(
+  const fresh = candidates.filter(
     ({ first, second }) => !recentPairKeys.has(pairKey(first.id, second.id)),
   )
-  if (fresh.length > 0) candidates = fresh
+  if (fresh.length > 0) {
+    candidates = fresh
+  }
 
-  let minimumComparisons = Math.min(...websites.map((website) => website.comparisons))
-  let underExposed = websites.some((website) => website.comparisons < 3)
+  const minimumComparisons = Math.min(...websites.map((website) => website.comparisons))
+  const underExposed = websites.some((website) => website.comparisons < 3)
 
   let selected: { first: RankedWebsite; second: RankedWebsite }
   if (!underExposed && random() < 0.12) {
@@ -46,18 +50,22 @@ export function selectPair(
     )[0]!
   } else {
     selected = candidates.toSorted((left, right) => {
-      let leftIncludesLeast =
+      const leftIncludesLeast =
         left.first.comparisons === minimumComparisons ||
         left.second.comparisons === minimumComparisons
-      let rightIncludesLeast =
+      const rightIncludesLeast =
         right.first.comparisons === minimumComparisons ||
         right.second.comparisons === minimumComparisons
 
-      if (leftIncludesLeast !== rightIncludesLeast) return leftIncludesLeast ? -1 : 1
+      if (leftIncludesLeast !== rightIncludesLeast) {
+        return leftIncludesLeast ? -1 : 1
+      }
 
-      let leftExposure = left.first.comparisons + left.second.comparisons
-      let rightExposure = right.first.comparisons + right.second.comparisons
-      if (leftExposure !== rightExposure) return leftExposure - rightExposure
+      const leftExposure = left.first.comparisons + left.second.comparisons
+      const rightExposure = right.first.comparisons + right.second.comparisons
+      if (leftExposure !== rightExposure) {
+        return leftExposure - rightExposure
+      }
 
       return (
         Math.abs(left.first.rating - left.second.rating) -
@@ -66,7 +74,7 @@ export function selectPair(
     })[0]!
   }
 
-  let leftFirst = random() < 0.5
+  const leftFirst = random() < 0.5
   return {
     websiteAId: selected.first.id,
     websiteBId: selected.second.id,
