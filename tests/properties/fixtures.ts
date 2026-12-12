@@ -26,11 +26,15 @@ export const ratings = extract(({ document }) => {
   )
 })
 
-export const start = registerCustomAction('start', async (document, window) => {
+export function importSites(document: Document, window: Window) {
   const links = document.querySelector<HTMLTextAreaElement>('#urls')!
   links.value = sites.map((id) => `${window.location.origin}/fixtures/${id}`).join('\n')
   links.dispatchEvent(new Event('input', { bubbles: true }))
   document.querySelector<HTMLButtonElement>('.home-submit')!.click()
+}
+
+export const start = registerCustomAction('start', async (document, window) => {
+  importSites(document, window)
 })
 
 export const click = registerCustomAction('click', async (document, _window, selector: string) => {

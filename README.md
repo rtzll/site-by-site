@@ -54,7 +54,7 @@ vp run test:properties --suite=library
 Each run builds and previews the Worker locally, imports four local fixture pages, and explores the UI for up to 60 seconds in a fresh headless browser.
 
 - The default [comparison suite](tests/properties/comparison.ts) tracks votes by visible URL across swaps, skips, Undo, reloads, and availability changes. It checks each site's Elo and comparison count when Ranking opens and tries extra shortcuts during saves.
-- The [library suite](tests/properties/library.ts) exports a backup, changes the library, and restores saved files through the UI. It compares all exported records after restore, ignoring only the export timestamp. It also checks which sites remain and how many comparisons survive a removal.
+- The [library suite](tests/properties/library.ts) creates up to three collections with the same URLs. It checks that edits, votes, site removals, and deletion leave other collections unchanged. It also restores backups through the UI and compares every exported record, ignoring only the export timestamp.
 
 The run stops on the first violation and prints a trace path. Inspect the screenshots or replay the trace against a fresh preview using the same suite. Random pair selection and timing can make replays diverge.
 

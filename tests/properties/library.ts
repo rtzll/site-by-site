@@ -1,7 +1,8 @@
 import { always, eventually, next } from '@antithesishq/bombadil'
 import { actions, extract, registerCustomAction, weighted } from '@antithesishq/bombadil/browser'
 
-import { click, deleteCollection, keys, press, ratings, start } from './fixtures.ts'
+import type { LocalLibraryExport } from '../../app/domain/library.ts'
+import { click, deleteCollection, importSites, keys, press, ratings, start } from './fixtures.ts'
 
 export * from '@antithesishq/bombadil/browser/defaults/properties'
 
@@ -60,9 +61,63 @@ const remove = registerCustomAction('remove', async (document) => {
   document.querySelector<HTMLButtonElement>('.table-action-danger')!.click()
 })
 
+// All collections share fixture URLs and can have the same name. Identify them by ID.
+function recordsFor(library: LocalLibraryExport, ids: string[]) {
+  return {
+    collections: library.collections.filter((c) => ids.includes(c.id)),
+    websites: library.websites.filter((site) => ids.includes(site.collectionId)),
+    comparisons: library.comparisons.filter((vote) => ids.includes(vote.collectionId)),
+  }
+}
+
+// Record list positions in the trace so replay can use newly generated IDs.
+const visit = registerCustomAction('visit', async (document, window, index: number | 'new') => {
+  const links = document.querySelectorAll<HTMLAnchorElement>('.home-library-list a')
+  const link = index === 'new' ? null : links[index]!
+  const id = link?.pathname.split('/').at(-1)
+  const before: LocalLibraryExport = JSON.parse(await exportFile(document))
+  const others = before.collections.map((c) => c.id).filter((other) => other !== id)
+  if (others.length) {
+    window.sessionStorage.setItem('untouched', JSON.stringify(recordsFor(before, others)))
+  }
+  if (link) {
+    link.click()
+  } else {
+    importSites(document, window)
+  }
+})
+
+const checkOthers = registerCustomAction('checkOthers', async (document, window) => {
+  const expected = window.sessionStorage.getItem('untouched')!
+  const before: Pick<LocalLibraryExport, 'collections'> = JSON.parse(expected)
+  const after: LocalLibraryExport = JSON.parse(await exportFile(document))
+  const ids = before.collections.map((c) => c.id)
+  const listed = ids.every((id) =>
+    document.querySelector(`.home-library-list a[href="/collections/${id}"]`),
+  )
+  const unchanged = JSON.stringify(recordsFor(after, ids)) === expected
+  window.sessionStorage.setItem('isolated', String(listed && unchanged))
+  window.sessionStorage.removeItem('untouched')
+})
+
+const edit = registerCustomAction('edit', async (document, window, field: string) => {
+  const input = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(field)!
+  input.closest('details')!.open = true
+  input.value =
+    field === '#collection-name'
+      ? input.value === 'References'
+        ? 'Shortlist'
+        : 'References'
+      : `${window.location.origin}/fixtures/e`
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  input.form!.requestSubmit()
+})
+
 const page = extract(({ document, window, lastAction }) => ({
   home: Boolean(document.querySelector('.home-submit:enabled')),
-  saved: Boolean(document.querySelector('.home-library-list a')),
+  count: document.querySelectorAll('.home-library-list a').length,
+  checking: Boolean(window.sessionStorage.getItem('untouched')),
+  isolated: window.sessionStorage.getItem('isolated'),
   backup: Boolean(window.sessionStorage.getItem('backup')),
   confirming: Boolean(document.querySelector('.home-backup-confirmation')),
   restored: Boolean(document.querySelector('.home-backup-message[role=status]')),
@@ -73,7 +128,7 @@ const page = extract(({ document, window, lastAction }) => ({
   ranking: Boolean(document.querySelector('.ranking-table, .ranking-empty-state')),
   busy: Boolean(
     document.querySelector(
-      '.table-action:disabled, .settings-danger button:disabled, [data-comparison] button:disabled, .home-backup-confirmation button:disabled, input[name="backup"]:disabled',
+      '.table-action:disabled, .workspace-settings button:disabled, [data-comparison] button:disabled, .home-backup-confirmation button:disabled, input[name="backup"]:disabled',
     ),
   ),
   error: document.querySelector('[role=alert]')?.textContent ?? '',
@@ -92,13 +147,16 @@ const interactions = actions(() => {
     return [click('.home-backup-confirmation button:last-child')]
   }
   if (view.restored) {
-    return view.saved ? [verify()] : []
+    return view.count ? [verify()] : []
   }
   if (view.roundTrip === 'pending') {
     return []
   }
   if (view.home) {
-    if (!view.saved) {
+    if (view.checking) {
+      return view.count ? [checkOthers()] : []
+    }
+    if (!view.count) {
       return view.backup ? [restore(), start()] : [start()]
     }
     if (!view.backup) {
@@ -107,11 +165,26 @@ const interactions = actions(() => {
     if (!view.roundTrip) {
       return [restore()]
     }
-    return [save(), restore(), click('.home-library-list a')]
+    if (!view.isolated) {
+      return [visit('new')]
+    }
+    return [
+      save(),
+      restore(),
+      ...Array.from({ length: view.count }, (_, index) => visit(index)),
+      ...(view.count < 3 ? [visit('new')] : []),
+    ]
   }
   if (view.compare) {
     return [
-      ...[keys.left, keys.right, keys.skip, keys.unavailableLeft, keys.unavailableRight].map(press),
+      ...[
+        keys.left,
+        keys.right,
+        keys.skip,
+        keys.unavailableLeft,
+        keys.unavailableRight,
+        keys.undo,
+      ].map(press),
       click('.comparison-context'),
     ]
   }
@@ -119,13 +192,15 @@ const interactions = actions(() => {
     return [click('.workspace-state-actions a')]
   }
   if (view.collection) {
-    if (!view.backup) {
+    if (!view.isolated) {
       return [click('a[href="/"]')]
     }
     return [
       click('a[href="/"]'),
       click('a[href$="/ranking"]'),
       click('a[href$="/compare"]'),
+      edit('#collection-name'),
+      edit('#additional-urls'),
       deleteCollection(),
     ]
   }
@@ -146,6 +221,16 @@ export const explore = weighted([
   [1, 'Wait'],
 ])
 export const noLibraryErrors = always(() => !page.current.error)
+export const reachesMultipleCollections = eventually(
+  () => page.current.home && page.current.count >= 2 && page.current.isolated === 'true',
+).within(15, 'seconds')
+export const otherCollectionsStayIntact = always(
+  () =>
+    page.current.isolated !== 'false' &&
+    (!page.current.home ||
+      !page.current.checking ||
+      eventually(() => !page.current.checking).within(3, 'seconds')),
+)
 export const reachesRestore = eventually(() => page.current.roundTrip === 'true').within(
   15,
   'seconds',
