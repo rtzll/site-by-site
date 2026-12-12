@@ -397,6 +397,30 @@ describe('LocalLibrary (Effect)', () => {
     )
   })
 
+  it('cannot recreate a collection by racing a rename against deletion', async () => {
+    await runLibrary(
+      Effect.gen(function* () {
+        const library = yield* LocalLibrary
+        const { id } = yield* library.createCollection({
+          sourceType: 'paste',
+          websites: extractUrls('https://one.test https://two.test'),
+        })
+        yield* Effect.all(
+          [library.renameCollection(id, 'New name'), library.deleteCollection(id)],
+          {
+            concurrency: 2,
+          },
+        )
+        expect(yield* library.getCollection(id)).toBeNull()
+        expect(yield* library.exportData()).toMatchObject({
+          collections: [],
+          websites: [],
+          comparisons: [],
+        })
+      }),
+    )
+  })
+
   it('deletes a collection with its websites and comparisons without affecting others', async () => {
     await runLibrary(
       Effect.gen(function* () {

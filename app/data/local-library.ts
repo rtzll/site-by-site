@@ -407,8 +407,10 @@ export function makeLocalLibrary(
             return yield* getCollection(collectionId)
           }
           const updated = yield* tryStorage('renameCollection', async () => {
-            const collection = await database.get('collections', collectionId)
+            const transaction = database.transaction('collections', 'readwrite')
+            const collection = await transaction.store.get(collectionId)
             if (!collection) {
+              await transaction.done
               return null
             }
             const next: CollectionRecord = {
@@ -416,7 +418,8 @@ export function makeLocalLibrary(
               name: trimmedName,
               updatedAt: timestamp,
             }
-            await database.put('collections', next)
+            await transaction.store.put(next)
+            await transaction.done
             return next
           })
           return updated ? yield* summarize(database, updated) : null
