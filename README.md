@@ -40,6 +40,28 @@ Run the browser end-to-end Playwright suite with:
 vp run test:e2e
 ```
 
+The Playwright tests hold IndexedDB writes while sending rapid shortcuts or competing actions from multiple tabs. They check that only the first vote on a pair counts, a delayed Undo cannot erase a newer vote, and deleting a collection clears it from open comparison and ranking tabs.
+
+### Browser property tests
+
+With Chrome or Chromium installed, run the [Bombadil](https://antithesishq.github.io/bombadil/) suite separately from `vp run check`.
+
+```sh
+vp run test:properties
+```
+
+Each run builds and previews the Worker locally, imports four local fixture pages, and explores the UI for up to 60 seconds in a fresh headless browser.
+
+- The default [comparison suite](tests/properties/comparison.ts) tracks votes by visible URL across swaps, skips, Undo, reloads, and availability changes. It checks each site's Elo and comparison count when Ranking opens and tries extra shortcuts during saves.
+
+The run stops on the first violation and prints a trace path. Inspect the screenshots or replay the trace against a fresh preview using the same suite. Random pair selection and timing can make replays diverge.
+
+```sh
+vp run test:properties --time-limit=2m
+vp exec bombadil browser inspect /path/to/trace.bin
+vp run test:properties --reproduce /path/to/trace.bin
+```
+
 ## Comparison controls
 
 | Action                                  | Control                          |
