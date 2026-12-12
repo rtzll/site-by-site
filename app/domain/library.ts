@@ -1,5 +1,6 @@
 import { Effect, Match, Schema } from 'effect'
 
+import { initialRating } from '../services/elo.ts'
 import { pairKey } from '../services/pair-selector.ts'
 import { normalizeUrl } from '../utils/urls.ts'
 
@@ -124,6 +125,9 @@ const ValidatedBackupWebsite = WebsiteRecord.check(
       normalizedStoredUrl.normalizedUrl === website.normalizedUrl &&
       normalizedStoredUrl.domain === website.domain &&
       normalizedInputUrl.normalizedUrl === website.normalizedUrl &&
+      Number.isSafeInteger(website.rating) &&
+      (website.wins > 0 || website.rating <= initialRating) &&
+      (website.losses > 0 || website.rating >= initialRating) &&
       website.wins + website.losses + website.skips === website.comparisons &&
       website.updatedAt >= website.createdAt
     )
@@ -154,6 +158,7 @@ function hasValidBackupReferences(backup: {
   }
 
   const collectionUrls = new Set<string>()
+  const ratingDeltas = new Map<string, number>()
   for (const website of backup.websites) {
     if (!collectionIds.has(website.collectionId)) {
       return false
@@ -163,9 +168,15 @@ function hasValidBackupReferences(backup: {
       return false
     }
     collectionUrls.add(collectionUrl)
+    const previous = ratingDeltas.get(website.collectionId) ?? 0
+    ratingDeltas.set(website.collectionId, previous + website.rating - initialRating)
   }
 
   for (const collection of backup.collections) {
+    // Each vote transfers an integer number of points within one collection.
+    if ((ratingDeltas.get(collection.id) ?? 0) !== 0) {
+      return false
+    }
     if (collection.currentPair) {
       const left = websiteIds.get(collection.currentPair.leftWebsiteId)
       const right = websiteIds.get(collection.currentPair.rightWebsiteId)

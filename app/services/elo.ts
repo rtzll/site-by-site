@@ -1,3 +1,5 @@
+export const initialRating = 1000
+
 export interface EloUpdate {
   winner: number
   loser: number

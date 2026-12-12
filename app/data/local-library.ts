@@ -21,7 +21,7 @@ import {
   type VoteChoice,
   type WebsiteRecord,
 } from '../domain/library.ts'
-import { updateElo } from '../services/elo.ts'
+import { initialRating, updateElo } from '../services/elo.ts'
 import { pairKey, selectPair } from '../services/pair-selector.ts'
 
 export interface LocalLibraryApi {
@@ -959,7 +959,7 @@ function newWebsite(
     domain: website.domain,
     title: null,
     status: 'ready',
-    rating: 1000,
+    rating: initialRating,
     comparisons: 0,
     wins: 0,
     losses: 0,
@@ -979,7 +979,7 @@ function recomputeWebsiteRatings(
       website.id,
       {
         ...website,
-        rating: 1000,
+        rating: initialRating,
         comparisons: 0,
         wins: 0,
         losses: 0,

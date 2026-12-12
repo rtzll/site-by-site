@@ -358,6 +358,24 @@ describe('LocalLibrary (Effect)', () => {
         const damagedError = yield* Effect.flip(target.restoreData(damaged))
         expect(damagedError).toBeInstanceOf(BackupDamagedError)
 
+        // Check the total, integer transfers and direction of the single recorded vote.
+        for (const [winner, loser] of [
+          [1021, 980],
+          [1020.5, 979.5],
+          [980, 1020],
+        ] as const) {
+          const damagedScores = {
+            ...exported.backup,
+            websites: exported.backup.websites.map((site) => ({
+              ...site,
+              rating: site.wins ? winner : site.losses ? loser : site.rating,
+            })),
+          }
+          expect(yield* Effect.flip(target.restoreData(damagedScores))).toBeInstanceOf(
+            BackupDamagedError,
+          )
+        }
+
         // Existing data remained intact after failed restores.
         expect((yield* target.getCollection(staleCollection.id))?.name).toBe('Replace me')
 
