@@ -58,6 +58,72 @@ async function withPage(run: (page: Page) => Promise<void>) {
   }
 }
 
+// A read transaction on the same store blocks the vote's write transaction.
+// Keep one request outstanding until the test releases it, without a timing guess.
+function holdComparisonWrites(page: Page) {
+  return page.evaluateHandle(async () => {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('site-by-site')
+      request.addEventListener('success', () => resolve(request.result))
+      request.addEventListener('error', () => reject(request.error))
+    })
+    const store = database.transaction('comparisons').objectStore('comparisons')
+    let holding = true
+    const read = () => {
+      if (holding) {
+        store.count().addEventListener('success', read)
+      }
+    }
+    read()
+    database.close()
+    return () => {
+      holding = false
+    }
+  })
+}
+
+async function openComparisonTabs(first: Page) {
+  const context = first.context()
+  await context.route('https://*.test/**', (route) => route.fulfill({ body: 'Fixture' }))
+  await first.goto(baseUrl)
+  await first.locator('.home-submit:enabled').waitFor()
+  await first.getByLabel('Links').fill('https://tab-one.test\nhttps://tab-two.test')
+  await first.getByRole('button', { name: 'Start comparing' }).click()
+  await first.locator('.comparison-context-count').getByText('0 comparisons').waitFor()
+  const second = await context.newPage()
+  await second.goto(first.url())
+  await second.locator('.comparison-context-count').getByText('0 comparisons').waitFor()
+  return second
+}
+
+// Both tabs submit against the same snapshot. Queue the first transaction
+// before the second so each commit order can be tested deliberately.
+async function queueComparisonActions(
+  first: Page,
+  firstKey: string,
+  second: Page,
+  secondKey: string,
+) {
+  const release = await holdComparisonWrites(first)
+  try {
+    await first.keyboard.press(firstKey)
+    await first.locator('.comparison-choices button:disabled').first().waitFor()
+    await second.keyboard.press(secondKey)
+    await second.locator('.comparison-choices button:disabled').first().waitFor()
+  } finally {
+    await release.evaluate((resume) => resume())
+  }
+}
+
+async function expectComparisonCount(tab: Page, count: number) {
+  const label = count === 1 ? '1 comparison' : `${count} comparisons`
+  await tab
+    .locator('.comparison-context-count')
+    .getByText(label, { exact: true })
+    .waitFor({ timeout: 5000 })
+  await tab.locator('.comparison-choices button:enabled').first().waitFor()
+}
+
 describe('saved collection navigation (e2e)', () => {
   beforeAll(async () => {
     const buildEnv: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: 'production' }
@@ -839,26 +905,67 @@ describe('saved collection navigation (e2e)', () => {
     })
   })
 
-  it('synchronizes comparison votes across browser tabs live via BroadcastChannel', async () => {
-    const context = await browser.newContext({
-      viewport: { width: 1280, height: 800 },
-    })
-    try {
-      const tab1 = await context.newPage()
-      await tab1.goto(`${baseUrl}/`)
-      await tab1.waitForFunction(() => {
-        const button = document.querySelector<HTMLButtonElement>('.home-submit')
-        return button?.disabled === false
-      })
-      await tab1.getByLabel('Links').fill('https://tab-one.test\nhttps://tab-two.test')
-      await tab1.getByRole('button', { name: 'Start comparing' }).click()
-      await tab1.waitForURL(/\/collections\/[^/]+\/compare$/)
-      await tab1.locator('.comparison-context-count').getByText('0 comparisons').waitFor()
+  it.each(['left', 'right'] as const)(
+    'credits the visible %s site after a swap and ignores extra keys during the write',
+    async (side) => {
+      await withPage(async (page) => {
+        await page.route('https://*.test/**', (route) => route.fulfill({ body: 'Fixture' }))
+        await page.goto(baseUrl)
+        await page.locator('.home-submit:enabled').waitFor()
+        await page.getByLabel('Links').fill('https://one.test\nhttps://two.test')
+        await page.getByRole('button', { name: 'Start comparing' }).click()
+        await page.locator('[data-comparison]').waitFor()
 
-      const compareUrl = tab1.url()
-      const tab2 = await context.newPage()
-      await tab2.goto(compareUrl)
-      await tab2.locator('.comparison-context-count').getByText('0 comparisons').waitFor()
+        const left = page.locator('.site-status-left a')
+        const right = page.locator('.site-status-right a')
+        const originalLeft = await left.getAttribute('href')
+        const originalRight = await right.getAttribute('href')
+        await page.keyboard.press('s')
+        await page.getByText('Sides switched', { exact: true }).waitFor()
+        expect(await left.getAttribute('href')).toBe(originalRight)
+        expect(await right.getAttribute('href')).toBe(originalLeft)
+        const winner = side === 'left' ? originalRight : originalLeft
+        const loser = side === 'left' ? originalLeft : originalRight
+
+        const release = await holdComparisonWrites(page)
+        try {
+          await page.keyboard.press(side === 'left' ? 'ArrowLeft' : 'ArrowRight')
+          await page.locator('.comparison-choices button:disabled').first().waitFor()
+          const burst = ['ArrowLeft', 'ArrowRight', 'ArrowDown', 's', 'u', 'z', 'x']
+          await Promise.all(burst.map((key) => page.keyboard.press(key)))
+          expect(await page.locator('[data-comparison] button:enabled').count()).toBe(0)
+          expect(await page.locator('.comparison-context-count').innerText()).toBe('0 comparisons')
+          expect(await left.getAttribute('href')).toBe(originalRight)
+          expect(await right.getAttribute('href')).toBe(originalLeft)
+        } finally {
+          await release.evaluate((resume) => resume())
+        }
+
+        await page.getByText('Choice saved', { exact: true }).waitFor()
+        expect(await page.locator('.comparison-context-count').innerText()).toBe('1 comparison')
+        await page.goto(page.url().replace(/\/compare$/, '/ranking'))
+        await page.locator('.ranking-table').waitFor()
+        const rows = page.locator('.ranking-table tbody tr')
+        expect(
+          await rows.evaluateAll((elements) =>
+            elements.map((row) => ({
+              url: row.querySelector('a')?.href,
+              score: row.querySelector('.numeric-cell')?.textContent,
+              comparisons: row.querySelector('.comparison-column')?.textContent,
+              unavailable: row.classList.contains('is-unavailable'),
+            })),
+          ),
+        ).toEqual([
+          { url: winner, score: '1020', comparisons: '1', unavailable: false },
+          { url: loser, score: '980', comparisons: '1', unavailable: false },
+        ])
+      })
+    },
+  )
+
+  it('synchronizes comparison votes across browser tabs live via BroadcastChannel', async () => {
+    await withPage(async (tab1) => {
+      const tab2 = await openComparisonTabs(tab1)
       await tab2.getByRole('button', { name: /^Left/ }).click()
       await tab2.locator('.comparison-context-count').getByText('1 comparison').waitFor()
 
@@ -867,9 +974,87 @@ describe('saved collection navigation (e2e)', () => {
       await tab1.getByRole('button', { name: /^Right/ }).click()
       await tab1.locator('.comparison-context-count').getByText('2 comparisons').waitFor()
       expect(await tab1.getByText('This comparison is no longer current.').count()).toBe(0)
-    } finally {
-      await context.close()
-    }
+    })
+  })
+
+  it('commits only the first of two competing votes on the same pair', async () => {
+    await withPage(async (first) => {
+      const second = await openComparisonTabs(first)
+      const winner = await first.locator('.site-status-left a').getAttribute('href')
+      await queueComparisonActions(first, 'ArrowLeft', second, 'ArrowRight')
+      await Promise.all([expectComparisonCount(first, 1), expectComparisonCount(second, 1)])
+      await second.goto(second.url().replace(/\/compare$/, '/ranking'))
+      const rows = second.locator('.ranking-table tbody tr')
+      await rows.first().waitFor()
+      expect(await rows.first().locator('a').getAttribute('href')).toBe(winner)
+      expect(await rows.locator('.numeric-cell').allTextContents()).toEqual([
+        '1020',
+        '1',
+        '980',
+        '1',
+      ])
+    })
+  })
+
+  it.each([
+    ['ArrowRight', 'u', 2],
+    ['u', 'ArrowRight', 0],
+  ] as const)(
+    'resolves concurrent %s then %s against the displayed history',
+    async (firstKey, secondKey, count) => {
+      await withPage(async (first) => {
+        const second = await openComparisonTabs(first)
+        await first.keyboard.press('ArrowLeft')
+        await Promise.all([expectComparisonCount(first, 1), expectComparisonCount(second, 1)])
+        await queueComparisonActions(first, firstKey, second, secondKey)
+        await Promise.all([
+          expectComparisonCount(first, count),
+          expectComparisonCount(second, count),
+        ])
+        await second.reload()
+        await expectComparisonCount(second, count)
+        await second.keyboard.press('ArrowLeft')
+        await Promise.all([
+          expectComparisonCount(first, count + 1),
+          expectComparisonCount(second, count + 1),
+        ])
+      })
+    },
+  )
+
+  it('keeps deletion final with an in-flight vote and an open ranking in other tabs', async () => {
+    await withPage(async (compare) => {
+      const settings = await openComparisonTabs(compare)
+      await compare.keyboard.press('ArrowLeft')
+      await Promise.all([expectComparisonCount(compare, 1), expectComparisonCount(settings, 1)])
+      await settings.locator('.comparison-context').click()
+      await settings.getByText('Delete collection', { exact: true }).first().click()
+      const ranking = await compare.context().newPage()
+      await ranking.goto(compare.url().replace(/\/compare$/, '/ranking'))
+      await ranking.locator('.ranking-table').waitFor()
+
+      const release = await holdComparisonWrites(compare)
+      try {
+        await compare.keyboard.press('ArrowRight')
+        await compare.locator('.comparison-choices button:disabled').first().waitFor()
+        await settings.getByRole('button', { name: 'Delete collection' }).click()
+        await settings.locator('.settings-danger button:disabled').waitFor()
+      } finally {
+        await release.evaluate((resume) => resume())
+      }
+      await settings.waitForURL(`${baseUrl}/`)
+      await Promise.all(
+        [compare, ranking].map(async (tab) => {
+          const missing = tab.getByRole('heading', { name: 'Collection not found' })
+          await missing.waitFor({ timeout: 5000 })
+          await tab.reload()
+          await missing.waitFor()
+        }),
+      )
+      await settings.reload()
+      await settings.locator('.home-submit:enabled').waitFor()
+      expect(await settings.locator('.home-library-list a').count()).toBe(0)
+    })
   })
 
   it('restores and removes unavailable sites, exports rankings as Markdown and CSV, and deletes a collection', async () => {
