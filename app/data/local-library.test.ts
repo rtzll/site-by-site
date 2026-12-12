@@ -7,6 +7,7 @@ import {
   BackupVersionError,
   ComparisonStaleError,
   LibraryChangedError,
+  StorageError,
   WebsiteNotInComparisonError,
 } from '../domain/library.ts'
 import { extractUrls } from '../utils/urls.ts'
@@ -35,12 +36,13 @@ function runLibrary<A, E>(
   effect: Effect.Effect<A, E, LocalLibrary>,
   options: {
     readonly databaseName?: string | undefined
+    readonly createId?: () => string
     readonly isoDate?: string | undefined
   } = {},
 ) {
   const databaseName = options.databaseName ?? `site-by-site-test-${crypto.randomUUID()}`
   const clockLayer = options.isoDate ? fixedClock(options.isoDate) : Layer.empty
-  const env = LocalLibrary.layer({ databaseName }).pipe(
+  const env = LocalLibrary.layer({ databaseName, createId: options.createId }).pipe(
     Layer.provide(Layer.mergeAll(zeroRandom, clockLayer)),
   )
   return Effect.runPromise(effect.pipe(Effect.provide(env)))
@@ -403,6 +405,45 @@ describe('LocalLibrary (Effect)', () => {
         expect(yield* target.exportData()).toEqual(exported.backup)
       }),
       { isoDate },
+    )
+  })
+
+  it('does not partially restore or undo when local ID generation fails', async () => {
+    let fail = false
+    await runLibrary(
+      Effect.gen(function* () {
+        const library = yield* LocalLibrary
+        const collection = yield* library.createCollection({
+          sourceType: 'paste',
+          websites: extractUrls('https://one.test https://two.test'),
+        })
+        const pair = yield* library.getNextPair(collection.id)
+        yield* library.recordChoice({
+          collectionId: collection.id,
+          pairId: pair!.id,
+          choice: 'left',
+        })
+        const latest = yield* library.getCollection(collection.id)
+        const backup = yield* library.exportData()
+        fail = true
+        expect(yield* Effect.flip(library.restoreData(backup, [latest!]))).toBeInstanceOf(
+          StorageError,
+        )
+        expect(yield* library.exportData()).toEqual(backup)
+        expect(
+          yield* Effect.flip(library.undoLastAction(collection.id, latest!.undoActionId!)),
+        ).toBeInstanceOf(StorageError)
+        expect(yield* library.exportData()).toEqual(backup)
+      }),
+      {
+        isoDate: '2026-07-19T12:00:00.000Z',
+        createId: () => {
+          if (fail) {
+            throw new Error('ID generation failed')
+          }
+          return crypto.randomUUID()
+        },
+      },
     )
   })
 

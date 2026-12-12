@@ -386,15 +386,13 @@ export function makeLocalLibrary(
             updatedAt: timestamp,
           }
           yield* tryStorage('createCollection', async () => {
+            const records = uniqueWebsites.map((website) =>
+              newWebsite(id, website, timestamp, createId),
+            )
             const transaction = database.transaction(['collections', 'websites'], 'readwrite')
             await transaction.objectStore('collections').add(collection)
-            await Promise.all(
-              uniqueWebsites.map((website) =>
-                transaction
-                  .objectStore('websites')
-                  .add(newWebsite(id, website, timestamp, createId)),
-              ),
-            )
+            const websiteStore = transaction.objectStore('websites')
+            await Promise.all(records.map((record) => websiteStore.add(record)))
             await transaction.done
           })
           return yield* summarize(database, collection)
@@ -418,14 +416,14 @@ export function makeLocalLibrary(
               candidates.map((website) => urlIndex.getKey([collectionId, website.normalizedUrl])),
             )
             const missing = candidates.filter((_website, index) => !existingKeys[index])
-            await Promise.all(
-              missing.map((website) =>
-                websiteStore.add(newWebsite(collectionId, website, timestamp, createId)),
-              ),
+            const revision = createId()
+            const records = missing.map((website) =>
+              newWebsite(collectionId, website, timestamp, createId),
             )
+            await Promise.all(records.map((record) => websiteStore.add(record)))
             await transaction
               .objectStore('collections')
-              .put({ ...collection, updatedAt: timestamp, revision: createId() })
+              .put({ ...collection, updatedAt: timestamp, revision })
             await transaction.done
             return true
           })
@@ -827,6 +825,7 @@ export function makeLocalLibrary(
               return 'stale' as const
             }
 
+            const revision = createId()
             await Promise.all(action.websites.map((website) => websiteStore.put(website)))
             if (action.kind === 'choice') {
               await comparisonStore.delete(action.comparisonId)
@@ -834,7 +833,7 @@ export function makeLocalLibrary(
 
             await collectionStore.put({
               ...collection,
-              revision: createId(),
+              revision,
               currentPair: action.pair,
               lastComparisonAction: null,
               updatedAt: timestamp,
@@ -908,20 +907,23 @@ export function makeLocalLibrary(
               await transaction.done
               return null
             }
+            // A synchronous exception does not cancel already queued IndexedDB requests.
+            // Finish generating local IDs before issuing any clears.
+            const collections: CollectionRecord[] = backup.collections.map(
+              ({ currentPair, ...collection }) => ({
+                ...collection,
+                revision: createId(),
+                currentPair: currentPair
+                  ? { ...currentPair, backupId: currentPair.id, id: createId() }
+                  : null,
+                lastComparisonAction: null,
+              }),
+            )
             const operations: Promise<unknown>[] = [
               collectionStore.clear(),
               websiteStore.clear(),
               comparisonStore.clear(),
-              ...backup.collections.map(({ currentPair, ...collection }) =>
-                collectionStore.add({
-                  ...collection,
-                  revision: createId(),
-                  currentPair: currentPair
-                    ? { ...currentPair, backupId: currentPair.id, id: createId() }
-                    : null,
-                  lastComparisonAction: null,
-                }),
-              ),
+              ...collections.map((collection) => collectionStore.add(collection)),
               ...backup.websites.map((website) => websiteStore.add(website)),
               ...backup.comparisons.map((comparison) => comparisonStore.add(comparison)),
             ]
