@@ -1070,6 +1070,48 @@ describe('saved collection navigation (e2e)', () => {
     })
   })
 
+  it.each(['vote', 'restore'] as const)(
+    'protects against a vote racing a backup restore of the same pair (%s first)',
+    async (first) => {
+      await withPage(async (compare) => {
+        const home = await openComparisonTabs(compare)
+        await home.goto(baseUrl)
+        const download = home.waitForEvent('download')
+        await home.getByRole('button', { name: 'Export backup' }).click()
+        const backup = await download
+        const file = (await backup.path())!
+        const input = home.locator('input[name="backup"]')
+        await input.setInputFiles(file)
+        const replace = home.locator('.home-backup-confirmation button:last-child')
+        const vote = compare.getByRole('button', { name: /^Left/ })
+        const restored = home.getByText('Restored 1 collection and 2 websites.', { exact: true })
+
+        if (first === 'vote') {
+          await queueClicks(vote, replace)
+          await expectComparisonCount(compare, 1)
+          await home
+            .getByRole('alert')
+            .filter({ hasText: /library changed/i })
+            .waitFor({ timeout: 5000 })
+          await compare.reload()
+          await expectComparisonCount(compare, 1)
+          // A fresh confirmation can still intentionally replace a newer library.
+          await input.setInputFiles(file)
+          await replace.click()
+        } else {
+          await queueClicks(replace, vote)
+        }
+
+        await restored.waitFor({ timeout: 5000 })
+        await expectComparisonCount(compare, 0)
+        await compare.reload()
+        await expectComparisonCount(compare, 0)
+        await vote.click()
+        await expectComparisonCount(compare, 1)
+      })
+    },
+  )
+
   it.each(['restore', 'remove'] as const)(
     'keeps the first result when tabs race to restore and remove a site (%s first)',
     async (first) => {

@@ -42,6 +42,7 @@ export type BookmarkFolder = typeof BookmarkFolder.Type
 
 export const CollectionSummary = Schema.Struct({
   id: Schema.String,
+  revision: Schema.String,
   name: Schema.String,
   sourceType: SourceType,
   websiteCount: NonNegativeInt,
@@ -53,6 +54,11 @@ export const CollectionSummary = Schema.Struct({
   updatedAt: NonNegativeInt,
 })
 export type CollectionSummary = typeof CollectionSummary.Type
+
+export const LibraryRevision = Schema.Array(
+  Schema.Struct({ id: Schema.String, revision: Schema.String }),
+)
+export type LibraryRevision = typeof LibraryRevision.Type
 
 export const WebsiteRecord = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -321,6 +327,11 @@ export class BackupDamagedError extends Schema.TaggedError<BackupDamagedError>()
   {},
 ) {}
 
+export class LibraryChangedError extends Schema.TaggedError<LibraryChangedError>()(
+  'LibraryChangedError',
+  {},
+) {}
+
 export const BackupParseError = Schema.Union([
   BackupFormatError,
   BackupVersionError,
@@ -330,6 +341,7 @@ export type BackupParseError = typeof BackupParseError.Type
 
 export const LibraryError = Schema.Union([
   LibraryOpenError,
+  LibraryChangedError,
   StorageError,
   ComparisonStaleError,
   WebsiteMissingError,
@@ -367,6 +379,8 @@ export function formatLibraryError(error: LibraryError, fallback?: string): stri
   return Match.value(error).pipe(
     Match.tagsExhaustive({
       LibraryOpenError: (e) => e.reason || (fallback ?? 'Your local library could not be opened.'),
+      LibraryChangedError: () =>
+        'Your library changed. Review the latest changes and select the backup again to replace them.',
       StorageError: (e) => e.reason || (fallback ?? 'Your local library could not be updated.'),
       ComparisonStaleError: () => 'This comparison is no longer current.',
       WebsiteMissingError: () => 'A website in this comparison no longer exists.',

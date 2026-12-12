@@ -16,6 +16,7 @@ const sampleCollection: CollectionSummary = {
   unavailableCount: 0,
   comparisonCount: 0,
   undoActionId: 'action-1',
+  revision: 'revision-1',
   createdAt: 1_700_000_000_000,
   updatedAt: 1_700_000_000_000,
 }

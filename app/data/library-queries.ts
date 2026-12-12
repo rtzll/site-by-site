@@ -7,6 +7,7 @@ import {
   ComparisonSnapshot,
   ImportedUrl,
   LibraryError,
+  LibraryRevision,
   LocalLibraryExport,
   RankingSnapshot,
   RestoreSummary,
@@ -263,7 +264,7 @@ export class ExportBackup extends Command.Service<ExportBackup>()('library/Expor
 }
 
 export class RestoreBackup extends Command.Service<RestoreBackup>()('library/RestoreBackup', {
-  args: { backup: LocalLibraryExport },
+  args: { backup: LocalLibraryExport, expected: LibraryRevision },
   success: RestoreSummary,
   error: LibraryError,
   invalidates: () => [CollectionsQuery, CollectionQuery, RankingQuery, ComparisonQuery],
@@ -272,8 +273,14 @@ export class RestoreBackup extends Command.Service<RestoreBackup>()('library/Res
     Effect.gen(function* () {
       const library = yield* LocalLibrary
       const sync = yield* LibrarySync
-      return ({ backup }: { readonly backup: LocalLibraryExport }) =>
-        library.restoreData(backup).pipe(
+      return ({
+        backup,
+        expected,
+      }: {
+        readonly backup: LocalLibraryExport
+        readonly expected: LibraryRevision
+      }) =>
+        library.restoreData(backup, expected).pipe(
           Effect.tap(() => sync.notify),
           Effect.tap(() => requestPersistentStorage),
         )

@@ -6,6 +6,7 @@ import {
   BackupDamagedError,
   BackupVersionError,
   ComparisonStaleError,
+  LibraryChangedError,
   WebsiteNotInComparisonError,
 } from '../domain/library.ts'
 import { extractUrls } from '../utils/urls.ts'
@@ -346,8 +347,9 @@ describe('LocalLibrary (Effect)', () => {
           ],
         })
 
+        const expected = [staleCollection]
         const versionError = yield* Effect.flip(
-          target.restoreData({ ...exported.backup, version: 2 }),
+          target.restoreData({ ...exported.backup, version: 2 }, expected),
         )
         expect(versionError).toBeInstanceOf(BackupVersionError)
 
@@ -355,7 +357,7 @@ describe('LocalLibrary (Effect)', () => {
           websites: { collectionId: string }[]
         }
         damaged.websites[0]!.collectionId = 'missing-collection'
-        const damagedError = yield* Effect.flip(target.restoreData(damaged))
+        const damagedError = yield* Effect.flip(target.restoreData(damaged, expected))
         expect(damagedError).toBeInstanceOf(BackupDamagedError)
 
         // Check the total, integer transfers and direction of the single recorded vote.
@@ -371,7 +373,7 @@ describe('LocalLibrary (Effect)', () => {
               rating: site.wins ? winner : site.losses ? loser : site.rating,
             })),
           }
-          expect(yield* Effect.flip(target.restoreData(damagedScores))).toBeInstanceOf(
+          expect(yield* Effect.flip(target.restoreData(damagedScores, expected))).toBeInstanceOf(
             BackupDamagedError,
           )
         }
@@ -379,7 +381,7 @@ describe('LocalLibrary (Effect)', () => {
         // Existing data remained intact after failed restores.
         expect((yield* target.getCollection(staleCollection.id))?.name).toBe('Replace me')
 
-        const restored = yield* target.restoreData(exported.backup)
+        const restored = yield* target.restoreData(exported.backup, expected)
         expect(restored).toEqual({
           collectionCount: 1,
           websiteCount: 3,
@@ -401,6 +403,42 @@ describe('LocalLibrary (Effect)', () => {
         expect(yield* target.exportData()).toEqual(exported.backup)
       }),
       { isoDate },
+    )
+  })
+
+  it('rechecks every collection before replacement even when writes share a timestamp', async () => {
+    await runLibrary(
+      Effect.gen(function* () {
+        const library = yield* LocalLibrary
+        const input = {
+          sourceType: 'paste',
+          websites: extractUrls('https://one.test https://two.test'),
+        } as const
+        const first = yield* library.createCollection(input)
+        const backup = yield* library.exportData()
+        expect(backup.collections[0]).not.toHaveProperty('revision')
+        const second = yield* library.createCollection(input)
+        expect(yield* Effect.flip(library.restoreData(backup, [first]))).toBeInstanceOf(
+          LibraryChangedError,
+        )
+
+        const expected = yield* library.listCollections()
+        const pair = yield* library.getNextPair(second.id)
+        yield* library.recordChoice({ collectionId: second.id, pairId: pair!.id, choice: 'left' })
+        const voted = yield* library.exportData()
+        expect(yield* Effect.flip(library.restoreData(backup, expected))).toBeInstanceOf(
+          LibraryChangedError,
+        )
+        expect(yield* library.exportData()).toEqual(voted)
+
+        const latest = yield* library.listCollections()
+        yield* library.restoreData(backup, latest)
+        expect(yield* library.exportData()).toEqual(backup)
+        expect(yield* Effect.flip(library.restoreData(voted, [first]))).toBeInstanceOf(
+          LibraryChangedError,
+        )
+      }),
+      { isoDate: '2026-07-19T12:00:00.000Z' },
     )
   })
 
@@ -575,7 +613,7 @@ describe('LocalLibrary (Effect)', () => {
     await runLibrary(
       Effect.gen(function* () {
         const target = yield* LocalLibrary
-        const restored = yield* target.restoreData(exported)
+        const restored = yield* target.restoreData(exported, [])
         expect(restored.websiteCount).toBe(2)
       }),
       { isoDate },

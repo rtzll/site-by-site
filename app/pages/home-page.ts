@@ -349,7 +349,7 @@ export const HomePage = Html.component({
         LibraryBackup(h, {
           props: {
             libraryReady,
-            collectionCount: collections.length,
+            revision: collections.map(({ id, revision }) => ({ id, revision })),
             busy: working,
           },
         }),

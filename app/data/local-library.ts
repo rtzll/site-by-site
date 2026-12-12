@@ -3,6 +3,7 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 
 import {
   ComparisonStaleError,
+  LibraryChangedError,
   LibraryOpenError,
   StorageError,
   WebsiteMissingError,
@@ -15,6 +16,7 @@ import {
   type ComparisonPair,
   type ImportedUrl,
   type LibraryError,
+  type LibraryRevision,
   type LocalLibraryExport,
   type RestoreSummary,
   type SourceType,
@@ -70,7 +72,10 @@ export interface LocalLibraryApi {
     collectionId: string,
   ) => Effect.Effect<readonly WebsiteRecord[], LibraryError>
   readonly exportData: () => Effect.Effect<LocalLibraryExport, LibraryError>
-  readonly restoreData: (value: unknown) => Effect.Effect<RestoreSummary, LibraryError>
+  readonly restoreData: (
+    value: unknown,
+    expected: LibraryRevision,
+  ) => Effect.Effect<RestoreSummary, LibraryError>
 }
 
 interface StoredPair extends BackupCurrentPair {
@@ -79,6 +84,8 @@ interface StoredPair extends BackupCurrentPair {
 }
 
 interface CollectionRecord extends BackupCollection {
+  // Local to this browser. Older records acquire their first revision on the next edit.
+  readonly revision?: string
   readonly currentPair: StoredPair | null
   readonly lastComparisonAction?: LastComparisonAction | null
 }
@@ -106,12 +113,22 @@ function undoActionId(action: LastComparisonAction | null | undefined) {
 }
 
 function exportCollection(collection: CollectionRecord): BackupCollection {
-  const { lastComparisonAction: _action, currentPair, ...record } = collection
+  const { lastComparisonAction: _action, revision: _revision, currentPair, ...record } = collection
   if (!currentPair) {
     return { ...record, currentPair: null }
   }
   const { backupId, ...pair } = currentPair
   return { ...record, currentPair: { ...pair, id: backupId ?? pair.id } }
+}
+
+function matchesRevision(collections: readonly CollectionRecord[], expected: LibraryRevision) {
+  const revisions = new Map(expected.map(({ id, revision }) => [id, revision]))
+  return (
+    collections.length === revisions.size &&
+    collections.every(
+      (collection) => revisions.get(collection.id) === (collection.revision ?? collection.id),
+    )
+  )
 }
 
 interface SiteBySiteDatabase extends DBSchema {
@@ -239,6 +256,7 @@ export function makeLocalLibrary(
         const availableCount = websites.filter((website) => website.status === 'ready').length
         return {
           id: collection.id,
+          revision: collection.revision ?? collection.id,
           name: collection.name,
           sourceType: collection.sourceType,
           websiteCount: websites.length,
@@ -359,6 +377,7 @@ export function makeLocalLibrary(
           const uniqueWebsites = uniqueByUrl(input.websites)
           const collection: CollectionRecord = {
             id,
+            revision: createId(),
             name,
             sourceType: input.sourceType,
             currentPair: null,
@@ -406,7 +425,7 @@ export function makeLocalLibrary(
             )
             await transaction
               .objectStore('collections')
-              .put({ ...collection, updatedAt: timestamp })
+              .put({ ...collection, updatedAt: timestamp, revision: createId() })
             await transaction.done
             return true
           })
@@ -431,6 +450,7 @@ export function makeLocalLibrary(
             const next: CollectionRecord = {
               ...collection,
               name: trimmedName,
+              revision: createId(),
               updatedAt: timestamp,
             }
             await transaction.store.put(next)
@@ -581,6 +601,7 @@ export function makeLocalLibrary(
               }),
               collectionStore.put({
                 ...collection,
+                revision: comparisonId,
                 currentPair: null,
                 lastComparisonAction: {
                   kind: 'choice',
@@ -632,6 +653,7 @@ export function makeLocalLibrary(
 
             const pair = { ...collection.currentPair }
             const websiteSnapshot = { ...website }
+            const actionId = createId()
             await Promise.all([
               websiteStore.put({
                 ...website,
@@ -640,10 +662,11 @@ export function makeLocalLibrary(
               }),
               collectionStore.put({
                 ...collection,
+                revision: actionId,
                 currentPair: null,
                 lastComparisonAction: {
                   kind: 'unavailable',
-                  actionId: createId(),
+                  actionId,
                   pair,
                   websites: [websiteSnapshot],
                 },
@@ -694,6 +717,7 @@ export function makeLocalLibrary(
               )
             const nextCollection: CollectionRecord = {
               ...collection,
+              revision: createId(),
               lastComparisonAction: clearsUndo ? null : (collection.lastComparisonAction ?? null),
               updatedAt: timestamp,
             }
@@ -756,6 +780,7 @@ export function makeLocalLibrary(
               collection.currentPair?.rightWebsiteId === website.id
             const nextCollection: CollectionRecord = {
               ...collection,
+              revision: createId(),
               currentPair: currentPairReferencesSite ? null : collection.currentPair,
               lastComparisonAction: null,
               updatedAt: timestamp,
@@ -809,6 +834,7 @@ export function makeLocalLibrary(
 
             await collectionStore.put({
               ...collection,
+              revision: createId(),
               currentPair: action.pair,
               lastComparisonAction: null,
               updatedAt: timestamp,
@@ -865,11 +891,11 @@ export function makeLocalLibrary(
           })
         }).pipe(Effect.withSpan('library.exportData')),
 
-      restoreData: (value) =>
+      restoreData: (value, expected) =>
         Effect.gen(function* () {
           const backup = yield* parseLocalLibraryExport(value)
           const database = yield* getDatabase
-          return yield* tryStorage('restoreData', async () => {
+          const result = yield* tryStorage('restoreData', async () => {
             const transaction = database.transaction(
               ['collections', 'websites', 'comparisons'],
               'readwrite',
@@ -877,6 +903,11 @@ export function makeLocalLibrary(
             const collectionStore = transaction.objectStore('collections')
             const websiteStore = transaction.objectStore('websites')
             const comparisonStore = transaction.objectStore('comparisons')
+            // Check the library shown at file selection inside the replacement transaction.
+            if (!matchesRevision(await collectionStore.getAll(), expected)) {
+              await transaction.done
+              return null
+            }
             const operations: Promise<unknown>[] = [
               collectionStore.clear(),
               websiteStore.clear(),
@@ -884,6 +915,7 @@ export function makeLocalLibrary(
               ...backup.collections.map(({ currentPair, ...collection }) =>
                 collectionStore.add({
                   ...collection,
+                  revision: createId(),
                   currentPair: currentPair
                     ? { ...currentPair, backupId: currentPair.id, id: createId() }
                     : null,
@@ -901,6 +933,10 @@ export function makeLocalLibrary(
               comparisonCount: backup.comparisons.length,
             }
           })
+          if (!result) {
+            return yield* Effect.fail(new LibraryChangedError())
+          }
+          return result
         }).pipe(Effect.withSpan('library.restoreData')),
     }
 

@@ -1,9 +1,10 @@
 import { Effect, Schema } from 'effect'
-import { Command, UiSchema } from 'effect/ui'
+import { Command, Component, UiSchema } from 'effect/ui'
 import { Html, HtmlFiles } from 'effect/ui/html'
 
-import { ExportBackup, RestoreBackup } from '../data/library-queries.ts'
+import { ExportBackup, RestoreBackup, SyncCrossTabLibrary } from '../data/library-queries.ts'
 import {
+  LibraryRevision,
   LocalLibraryExport,
   formatLibraryError,
   parseLocalLibraryExport,
@@ -12,7 +13,7 @@ import { countLabel } from './shared.ts'
 
 const BackupState = UiSchema.TaggedEnum({
   Idle: {},
-  Confirming: { backup: LocalLibraryExport },
+  Confirming: { backup: LocalLibraryExport, expected: LibraryRevision },
   Restored: { message: Schema.String },
   Failed: { message: Schema.String },
 })
@@ -22,18 +23,18 @@ const Message = UiSchema.TaggedEnum({
   Exported: {},
   FailedExport: { message: Schema.String },
   SelectedBackupFile: { file: Schema.instanceOf(File) },
-  ParsedBackup: { backup: LocalLibraryExport },
+  ParsedBackup: { backup: LocalLibraryExport, expected: LibraryRevision },
   FailedBackupFile: { message: Schema.String },
   ClickedCancel: {},
   ClickedRestore: {},
   RestoredLibrary: { collectionCount: Schema.Number, websiteCount: Schema.Number },
-  FailedRestore: { message: Schema.String },
+  FailedRestore: { message: Schema.String, stale: Schema.Boolean },
 })
 
 const ReadBackupFile = Command.make(
   'backup/ReadFile',
-  { args: { file: Schema.instanceOf(File) }, mode: 'switch' },
-  ({ file }) => {
+  { args: { file: Schema.instanceOf(File), expected: LibraryRevision }, mode: 'switch' },
+  ({ file, expected }) => {
     if (file.size > 100_000_000) {
       return Effect.succeed(
         Message.FailedBackupFile({ message: 'That backup is larger than 100 MB.' }),
@@ -51,7 +52,7 @@ const ReadBackupFile = Command.make(
         parseLocalLibraryExport(parsed).pipe(Effect.mapError((error) => formatLibraryError(error))),
       ),
       Effect.match({
-        onSuccess: (backup) => Message.ParsedBackup({ backup }),
+        onSuccess: (backup) => Message.ParsedBackup({ backup, expected }),
         onFailure: (message) => Message.FailedBackupFile({ message }),
       }),
     )
@@ -62,7 +63,7 @@ export const LibraryBackup = Html.component({
   name: 'LibraryBackup',
   props: Schema.Struct({
     libraryReady: Schema.Boolean,
-    collectionCount: Schema.Number,
+    revision: LibraryRevision,
     busy: Schema.Boolean,
   }),
   model: BackupState,
@@ -72,7 +73,7 @@ export const LibraryBackup = Html.component({
   init: () => BackupState.Idle(),
   update: {
     ClickedExport: ($) => {
-      if (!$.props.libraryReady || $.props.collectionCount === 0 || $.props.busy) {
+      if (!$.props.libraryReady || $.props.revision.length === 0 || $.props.busy) {
         return $.model
       }
       return $.set(BackupState.Idle()).run(
@@ -90,8 +91,8 @@ export const LibraryBackup = Html.component({
     Exported: ($) => $.model,
     FailedExport: ($, { message }) => $.set(BackupState.Failed({ message })),
     SelectedBackupFile: ($, { file }) =>
-      $.set(BackupState.Idle()).run(ReadBackupFile.make({ file })),
-    ParsedBackup: ($, { backup }) => $.set(BackupState.Confirming({ backup })),
+      $.set(BackupState.Idle()).run(ReadBackupFile.make({ file, expected: $.props.revision })),
+    ParsedBackup: ($, { backup, expected }) => $.set(BackupState.Confirming({ backup, expected })),
     FailedBackupFile: ($, { message }) => $.set(BackupState.Failed({ message })),
     ClickedCancel: ($) => $.set(BackupState.Idle()),
     ClickedRestore: ($) => {
@@ -99,13 +100,14 @@ export const LibraryBackup = Html.component({
         return $.model
       }
       return $.run(
-        RestoreBackup.make({ backup: $.model.backup }).pipe(
+        RestoreBackup.make({ backup: $.model.backup, expected: $.model.expected }).pipe(
           Command.match({
             onSuccess: ({ collectionCount, websiteCount }) =>
               Message.RestoredLibrary({ collectionCount, websiteCount }),
             onFailure: (error) =>
               Message.FailedRestore({
                 message: formatLibraryError(error, 'The library could not be restored.'),
+                stale: error._tag === 'LibraryChangedError',
               }),
           }),
         ),
@@ -117,7 +119,10 @@ export const LibraryBackup = Html.component({
           message: `Restored ${countLabel(collectionCount, 'collection')} and ${countLabel(websiteCount, 'website')}.`,
         }),
       ),
-    FailedRestore: ($, { message }) => $.set(BackupState.Failed({ message })),
+    FailedRestore: ($, { message, stale }) => {
+      const next = $.set(BackupState.Failed({ message }))
+      return stale ? next.run(Command.map(SyncCrossTabLibrary.make(), () => Component.noop)) : next
+    },
   },
   view: (h, model) => {
     const restoring = h.isRunning(RestoreBackup)
@@ -138,7 +143,7 @@ export const LibraryBackup = Html.component({
           h.div.class('home-backup-controls').children(
             h.button
               .attr('type', 'button')
-              .disabled(!h.props.libraryReady || h.props.collectionCount === 0 || controlsDisabled)
+              .disabled(!h.props.libraryReady || h.props.revision.length === 0 || controlsDisabled)
               .on('click', Message.ClickedExport())
               .children('Export backup'),
             h.label.class('home-backup-file').children(
@@ -162,8 +167,8 @@ export const LibraryBackup = Html.component({
                 .attr('role', 'status')
                 .children(
                   `This backup contains ${countLabel(backup.collections.length, 'collection')} and ${countLabel(backup.websites.length, 'website')}. ${
-                    h.props.collectionCount > 0
-                      ? `Restoring it replaces the ${countLabel(h.props.collectionCount, 'collection')} currently saved in this browser.`
+                    h.props.revision.length > 0
+                      ? `Restoring it replaces the ${countLabel(h.props.revision.length, 'collection')} currently saved in this browser.`
                       : 'Your browser library is currently empty.'
                   }`,
                 ),
@@ -180,7 +185,7 @@ export const LibraryBackup = Html.component({
                   .children(
                     restoring
                       ? 'Restoring…'
-                      : h.props.collectionCount > 0
+                      : h.props.revision.length > 0
                         ? 'Replace library'
                         : 'Restore library',
                   ),

@@ -83,6 +83,8 @@ If an embedded website takes keyboard focus, click the divider to resume using s
 
 The Worker serves the application but does not receive imported URLs, choices, or ranking data. Clearing browser site data removes the local library, so the home page supports exporting and restoring a JSON backup.
 
+Restoring a backup replaces the entire library. If another tab changes the library after you select a file, the restore stops. Review the changes and select the file again to confirm replacement. A successful restore keeps the saved pairs and rejects votes submitted against the previous library.
+
 Websites are loaded directly in no-referrer iframes. Some sites block embedding with CSP or `X-Frame-Options`; use **Didn’t load?** to exclude one from future pairs.
 
 ## Deployment

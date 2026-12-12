@@ -17,10 +17,12 @@ import {
   RestoreBackup,
   RestoreSite,
   SubmitChoice,
+  SyncCrossTabLibrary,
   UndoLastAction,
 } from '../data/library-queries.ts'
 import {
   ComparisonStaleError,
+  LibraryChangedError,
   LibraryOpenError,
   type CollectionSummary,
   type ComparisonPair,
@@ -40,6 +42,7 @@ const sampleCollection: CollectionSummary = {
   unavailableCount: 0,
   comparisonCount: 0,
   undoActionId: null,
+  revision: 'revision-1',
   createdAt: 1_700_000_000_000,
   updatedAt: 1_700_000_000_000,
 }
@@ -295,9 +298,10 @@ describe('Page & component state machines (HtmlScene)', () => {
 
   it('transitions LibraryBackup cleanly through TaggedEnum states', () => {
     Effect.gen(function* () {
+      const revision = [{ id: 'col-1', revision: 'rev-1' }]
       const s = yield* HtmlScene.make(LibraryBackup, {
         libraryReady: true,
-        collectionCount: 2,
+        revision,
         busy: false,
       })
 
@@ -308,8 +312,25 @@ describe('Page & component state machines (HtmlScene)', () => {
         .expect(HtmlLocator.role('alert'))
         .toHaveText('Disk full')
 
-      // Confirming -> Restore transitions cleanly to Restored.
-      s.given({ _tag: 'Confirming', backup: sampleBackup })
+      // A background refresh must not silently update what the user confirmed.
+      const previous = [{ id: 'col-1', revision: 'rev-0' }]
+      s.given({ _tag: 'Confirming', backup: sampleBackup, expected: previous })
+        .click(HtmlLocator.role('button', { name: 'Replace library' }))
+        .expectExact(RestoreBackup)
+        .check((current) => {
+          expect(current.pending[0]?.command.args).toEqual({
+            backup: sampleBackup,
+            expected: previous,
+          })
+        })
+        .fail(RestoreBackup, new LibraryChangedError())
+        .expect(HtmlLocator.role('alert'))
+        .toHaveText(/library changed/i)
+        .expectExact(SyncCrossTabLibrary)
+        .resolve(SyncCrossTabLibrary, undefined)
+
+      // Selecting the file again uses the current revision.
+      s.given({ _tag: 'Confirming', backup: sampleBackup, expected: revision })
         .expect(HtmlLocator.role('status'))
         .toHaveText(/This backup contains 1 collection and 1 website/)
         .click(HtmlLocator.role('button', { name: 'Replace library' }))
