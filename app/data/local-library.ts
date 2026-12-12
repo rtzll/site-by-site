@@ -663,13 +663,13 @@ export function makeLocalLibrary(
               collectionStore.get(input.collectionId),
               websiteStore.get(input.websiteId),
             ])
-            if (!collection || !website || website.collectionId !== collection.id) {
+            if (
+              !collection ||
+              website?.collectionId !== collection.id ||
+              website.status !== 'unavailable'
+            ) {
               await transaction.done
-              return null
-            }
-            if (website.status === 'ready') {
-              await transaction.done
-              return collection
+              return collection ?? null
             }
 
             const clearsUndo =
@@ -712,9 +712,14 @@ export function makeLocalLibrary(
               collectionStore.get(input.collectionId),
               websiteStore.get(input.websiteId),
             ])
-            if (!collection || !website || website.collectionId !== collection.id) {
+            // A restore in another tab may have committed since Remove was clicked.
+            if (
+              !collection ||
+              website?.collectionId !== collection.id ||
+              website.status !== 'unavailable'
+            ) {
               await transaction.done
-              return null
+              return collection ?? null
             }
 
             const [allWebsites, allComparisons] = await Promise.all([

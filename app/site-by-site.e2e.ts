@@ -2,7 +2,7 @@ import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import * as net from 'node:net'
 import { join } from 'node:path'
 
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright'
+import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test'
 
 let serverProcess: ChildProcess | undefined
@@ -58,16 +58,16 @@ async function withPage(run: (page: Page) => Promise<void>) {
   }
 }
 
-// A read transaction on the same store blocks the vote's write transaction.
+// All library writes touch collections. A read transaction there blocks them.
 // Keep one request outstanding until the test releases it, without a timing guess.
-function holdComparisonWrites(page: Page) {
+function holdLibraryWrites(page: Page) {
   return page.evaluateHandle(async () => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open('site-by-site')
       request.addEventListener('success', () => resolve(request.result))
       request.addEventListener('error', () => reject(request.error))
     })
-    const store = database.transaction('comparisons').objectStore('comparisons')
+    const store = database.transaction('collections').objectStore('collections')
     let holding = true
     const read = () => {
       if (holding) {
@@ -104,12 +104,25 @@ async function queueComparisonActions(
   second: Page,
   secondKey: string,
 ) {
-  const release = await holdComparisonWrites(first)
+  const release = await holdLibraryWrites(first)
   try {
     await first.keyboard.press(firstKey)
     await first.locator('.comparison-choices button:disabled').first().waitFor()
     await second.keyboard.press(secondKey)
     await second.locator('.comparison-choices button:disabled').first().waitFor()
+  } finally {
+    await release.evaluate((resume) => resume())
+  }
+}
+
+async function queueClicks(first: Locator, second: Locator) {
+  await Promise.all([first.waitFor(), second.waitFor()])
+  const release = await holdLibraryWrites(first.page())
+  try {
+    await first.click()
+    await expect.poll(() => first.isDisabled()).toBe(true)
+    await second.click()
+    await expect.poll(() => second.isDisabled()).toBe(true)
   } finally {
     await release.evaluate((resume) => resume())
   }
@@ -927,7 +940,7 @@ describe('saved collection navigation (e2e)', () => {
         const winner = side === 'left' ? originalRight : originalLeft
         const loser = side === 'left' ? originalLeft : originalRight
 
-        const release = await holdComparisonWrites(page)
+        const release = await holdLibraryWrites(page)
         try {
           await page.keyboard.press(side === 'left' ? 'ArrowLeft' : 'ArrowRight')
           await page.locator('.comparison-choices button:disabled').first().waitFor()
@@ -1033,7 +1046,7 @@ describe('saved collection navigation (e2e)', () => {
       await ranking.goto(compare.url().replace(/\/compare$/, '/ranking'))
       await ranking.locator('.ranking-table').waitFor()
 
-      const release = await holdComparisonWrites(compare)
+      const release = await holdLibraryWrites(compare)
       try {
         await compare.keyboard.press('ArrowRight')
         await compare.locator('.comparison-choices button:disabled').first().waitFor()
@@ -1056,6 +1069,51 @@ describe('saved collection navigation (e2e)', () => {
       expect(await settings.locator('.home-library-list a').count()).toBe(0)
     })
   })
+
+  it.each(['restore', 'remove'] as const)(
+    'keeps the first result when tabs race to restore and remove a site (%s first)',
+    async (first) => {
+      await withPage(async (settings) => {
+        const ranking = await openComparisonTabs(settings)
+        const winner = await settings.locator('.site-status-left a').getAttribute('href')
+        await settings.keyboard.press('ArrowLeft')
+        await expectComparisonCount(settings, 1)
+        await settings.keyboard.press('z')
+        await settings.locator('.workspace-state-actions').waitFor()
+        await settings.goto(settings.url().replace(/\/compare$/, ''))
+        await settings.getByText('Unavailable websites (1)').click()
+        await ranking.goto(ranking.url().replace(/\/compare$/, '/ranking'))
+        const restore = settings.locator('.unavailable-actions button:first-child')
+        const remove = ranking.getByRole('button', { name: /^Remove / })
+        const restored = first === 'restore'
+        await queueClicks(restored ? restore : remove, restored ? remove : restore)
+        const stats = restored ? ['2', '2', '0', '1'] : ['1', '1', '0', '0']
+        const checkResult = async () => {
+          await expect
+            .poll(() => settings.locator('.workspace-stats dd').allTextContents())
+            .toEqual(stats)
+          if (restored) {
+            await ranking
+              .locator('.ranking-table:not(:has(.is-unavailable))')
+              .waitFor({ timeout: 5000 })
+            const rows = ranking.locator('tbody tr')
+            expect(await rows.first().locator('a').getAttribute('href')).toBe(winner)
+            expect(await rows.locator('.numeric-cell').allTextContents()).toEqual([
+              '1020',
+              '1',
+              '980',
+              '1',
+            ])
+          } else {
+            await ranking.locator('.ranking-empty-state').waitFor({ timeout: 5000 })
+          }
+        }
+        await checkResult()
+        await Promise.all([settings.reload(), ranking.reload()])
+        await checkResult()
+      })
+    },
+  )
 
   it('restores and removes unavailable sites, exports rankings as Markdown and CSV, and deletes a collection', async () => {
     await withPage(async (page) => {

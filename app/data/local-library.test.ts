@@ -528,24 +528,31 @@ describe('LocalLibrary (Effect)', () => {
         expect(restored?.availableCount).toBe(3)
         expect(restored?.undoActionId).toBeNull()
 
-        // Remove the site that was compared in firstPair; remaining comparisons must replay cleanly.
-        const removed = yield* library.removeSite({
-          collectionId: created.id,
-          websiteId: firstPair!.left.id,
-        })
+        const beforeStaleRemoval = yield* library.exportData()
+        yield* library.removeSite({ collectionId: created.id, websiteId: markedId })
+        expect(yield* library.exportData()).toEqual(beforeStaleRemoval)
+
+        // Exclude a participant of the first comparison before removing it.
+        const pair = yield* library.getNextPair(created.id)
+        const removedId = [firstPair!.left.id, firstPair!.right.id].includes(pair!.left.id)
+          ? pair!.left.id
+          : pair!.right.id
+        const site = { collectionId: created.id, websiteId: removedId }
+        yield* library.markSiteUnavailable({ ...site, pairId: pair!.id })
+        const removed = yield* library.removeSite(site)
         expect(removed?.websiteCount).toBe(2)
+        expect(yield* library.restoreSite(site)).toEqual(removed)
 
         const ranking = yield* library.getRanking(created.id)
         expect(ranking).toHaveLength(2)
-        expect(ranking.map((site) => site.id)).not.toContain(firstPair!.left.id)
+        expect(ranking.map((row) => row.id)).not.toContain(removedId)
 
         const backup = yield* library.exportData()
         expect(backup.websites).toHaveLength(2)
         expect(
           backup.comparisons.every(
             (comparison) =>
-              comparison.leftWebsiteId !== firstPair!.left.id &&
-              comparison.rightWebsiteId !== firstPair!.left.id,
+              comparison.leftWebsiteId !== removedId && comparison.rightWebsiteId !== removedId,
           ),
         ).toBe(true)
 
