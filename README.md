@@ -44,15 +44,17 @@ The Playwright tests hold IndexedDB writes while sending rapid shortcuts or comp
 
 ### Browser property tests
 
-With Chrome or Chromium installed, run the [Bombadil](https://antithesishq.github.io/bombadil/) suite separately from `vp run check`.
+With Chrome or Chromium installed, run either [Bombadil](https://antithesishq.github.io/bombadil/) suite separately from `vp run check`.
 
 ```sh
 vp run test:properties
+vp run test:properties --suite=library
 ```
 
 Each run builds and previews the Worker locally, imports four local fixture pages, and explores the UI for up to 60 seconds in a fresh headless browser.
 
 - The default [comparison suite](tests/properties/comparison.ts) tracks votes by visible URL across swaps, skips, Undo, reloads, and availability changes. It checks each site's Elo and comparison count when Ranking opens and tries extra shortcuts during saves.
+- The [library suite](tests/properties/library.ts) exports a backup, changes the library, and restores saved files through the UI. It compares all exported records after restore, ignoring only the export timestamp. It also checks which sites remain and how many comparisons survive a removal.
 
 The run stops on the first violation and prints a trace path. Inspect the screenshots or replay the trace against a fresh preview using the same suite. Random pair selection and timing can make replays diverge.
 
@@ -60,6 +62,7 @@ The run stops on the first violation and prints a trace path. Inspect the screen
 vp run test:properties --time-limit=2m
 vp exec bombadil browser inspect /path/to/trace.bin
 vp run test:properties --reproduce /path/to/trace.bin
+vp run test:properties --suite=library --reproduce /path/to/library-trace.bin
 ```
 
 ## Comparison controls

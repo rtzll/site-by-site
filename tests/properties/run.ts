@@ -7,9 +7,13 @@ import { createBuilder, preview } from 'vite-plus'
 const { values } = parseArgs({
   options: {
     'time-limit': { type: 'string', default: '60s' },
+    suite: { type: 'string', default: 'comparison' },
     reproduce: { type: 'string' },
   },
 })
+if (values.suite !== 'comparison' && values.suite !== 'library') {
+  throw new Error('Choose --suite=comparison or --suite=library')
+}
 
 const builder = await createBuilder({
   plugins: [
@@ -47,7 +51,7 @@ try {
     : ['--time-limit', values['time-limit'], '--exit-on-violation']
   const test = spawn(
     'bombadil',
-    ['browser', 'test', '--headless', ...options, origin, 'tests/properties/comparison.ts'],
+    ['browser', 'test', '--headless', ...options, origin, `tests/properties/${values.suite}.ts`],
     { stdio: 'inherit' },
   )
   const [code] = await once(test, 'exit')
