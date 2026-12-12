@@ -64,6 +64,7 @@ export interface LocalLibraryApi {
   }) => Effect.Effect<CollectionSummary | null, LibraryError>
   readonly undoLastAction: (
     collectionId: string,
+    actionId: string,
   ) => Effect.Effect<ComparisonPair | null, LibraryError>
   readonly getRanking: (
     collectionId: string,
@@ -85,9 +86,18 @@ type LastComparisonAction =
     }
   | {
       readonly kind: 'unavailable'
+      readonly actionId?: string
       readonly pair: BackupCurrentPair
       readonly websites: readonly [WebsiteRecord]
     }
+
+function undoActionId(action: LastComparisonAction | null | undefined) {
+  if (!action) {
+    return null
+  }
+  // Exclusions saved before action IDs were added still have their original pair.
+  return action.kind === 'choice' ? action.comparisonId : (action.actionId ?? action.pair.id)
+}
 
 interface SiteBySiteDatabase extends DBSchema {
   collections: {
@@ -220,7 +230,7 @@ export function makeLocalLibrary(
           availableCount,
           unavailableCount: websites.length - availableCount,
           comparisonCount,
-          canUndoLastAction: Boolean(collection.lastComparisonAction),
+          undoActionId: undoActionId(collection.lastComparisonAction),
           createdAt: collection.createdAt,
           updatedAt: collection.updatedAt,
         }
@@ -615,6 +625,7 @@ export function makeLocalLibrary(
                 currentPair: null,
                 lastComparisonAction: {
                   kind: 'unavailable',
+                  actionId: createId(),
                   pair,
                   websites: [websiteSnapshot],
                 },
@@ -749,11 +760,11 @@ export function makeLocalLibrary(
           return updated ? yield* summarize(database, updated) : null
         }).pipe(Effect.withSpan('library.removeSite')),
 
-      undoLastAction: (collectionId) =>
+      undoLastAction: (collectionId, actionId) =>
         Effect.gen(function* () {
           const database = yield* getDatabase
           const timestamp = yield* nowMillis()
-          return yield* tryStorage('undoLastAction', async () => {
+          const outcome = yield* tryStorage('undoLastAction', async () => {
             const transaction = database.transaction(
               ['collections', 'websites', 'comparisons'],
               'readwrite',
@@ -763,9 +774,9 @@ export function makeLocalLibrary(
             const comparisonStore = transaction.objectStore('comparisons')
             const collection = await collectionStore.get(collectionId)
             const action = collection?.lastComparisonAction
-            if (!collection || !action) {
+            if (!collection || !action || undoActionId(action) !== actionId) {
               await transaction.done
-              return null
+              return 'stale' as const
             }
 
             await Promise.all(action.websites.map((website) => websiteStore.put(website)))
@@ -783,6 +794,10 @@ export function makeLocalLibrary(
             await transaction.done
             return pair
           })
+          if (outcome === 'stale') {
+            return yield* Effect.fail(new ComparisonStaleError())
+          }
+          return outcome
         }).pipe(Effect.withSpan('library.undoLastAction')),
 
       getRanking: (collectionId) =>

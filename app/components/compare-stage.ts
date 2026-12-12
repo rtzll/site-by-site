@@ -144,7 +144,7 @@ export const CompareStage = Html.component({
         .emit(CompareStageEvent.MarkedUnavailable({ websiteId }))
     },
     RequestedUndo: ($) => {
-      if ($.props.working || !$.props.collection.canUndoLastAction) {
+      if ($.props.working || !$.props.collection.undoActionId) {
         return $.model
       }
       return $.evolve({ swapAcknowledged: false })
@@ -353,7 +353,7 @@ export const CompareStage = Html.component({
             .class('comparison-hint', errorMessage !== null && 'is-error')
             .children(
               h.p.attr('role', errorMessage ? 'alert' : 'status').children(hintText),
-              collection.canUndoLastAction &&
+              collection.undoActionId !== null &&
                 noticeText !== null &&
                 !model.swapAcknowledged &&
                 h.button

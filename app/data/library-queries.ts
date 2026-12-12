@@ -524,7 +524,7 @@ export class RemoveSite extends Command.Service<RemoveSite>()('library/RemoveSit
 }
 
 export class UndoLastAction extends Command.Service<UndoLastAction>()('library/UndoLastAction', {
-  args: { collectionId: Schema.String },
+  args: { collectionId: Schema.String, actionId: Schema.String },
   success: ComparisonSnapshot,
   error: LibraryError,
   invalidates: ({ collectionId }) => [
@@ -542,9 +542,15 @@ export class UndoLastAction extends Command.Service<UndoLastAction>()('library/U
     Effect.gen(function* () {
       const library = yield* LocalLibrary
       const sync = yield* LibrarySync
-      return ({ collectionId }: { readonly collectionId: string }) =>
+      return ({
+        collectionId,
+        actionId,
+      }: {
+        readonly collectionId: string
+        readonly actionId: string
+      }) =>
         Effect.gen(function* () {
-          const pair = yield* library.undoLastAction(collectionId)
+          const pair = yield* library.undoLastAction(collectionId, actionId)
           yield* sync.notify
           const collection = yield* library.getCollection(collectionId)
           return { collection, pair }

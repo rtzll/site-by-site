@@ -25,13 +25,11 @@ const Message = UiSchema.TaggedEnum({
   ChangedViewport: { supported: Schema.Boolean },
   SubmittedChoice: { visibleChoice: VoteChoice, storedChoice: VoteChoice },
   RecordedChoice: { choice: VoteChoice },
-  FailedChoice: { message: Schema.String, stale: Schema.Boolean },
+  FailedAction: { message: Schema.String, stale: Schema.Boolean },
   MarkedSideUnavailable: { websiteId: Schema.String },
   CompletedMarkUnavailable: {},
-  FailedMarkUnavailable: { message: Schema.String, stale: Schema.Boolean },
   RequestedUndo: {},
   CompletedUndo: { restored: Schema.Boolean },
-  FailedUndo: { message: Schema.String },
   SwappedSides: {},
   ClearedBanner: {},
 })
@@ -88,7 +86,7 @@ export const ComparePage = Html.component({
           Command.match({
             onSuccess: () => Message.RecordedChoice({ choice: visibleChoice }),
             onFailure: (error) =>
-              Message.FailedChoice({
+              Message.FailedAction({
                 message: formatLibraryError(error, 'That choice could not be saved.'),
                 stale: error._tag === 'ComparisonStaleError',
               }),
@@ -102,7 +100,7 @@ export const ComparePage = Html.component({
         feedbackChoice: null,
         banner: Banner.Notice({ text: choice === 'skip' ? 'Pair skipped' : 'Choice saved' }),
       }).run(Command.map(ClearNotice.make(), () => Message.ClearedBanner())),
-    FailedChoice: ($, { message, stale }) => {
+    FailedAction: ($, { message, stale }) => {
       const next = $.evolve({
         mutating: false,
         feedbackChoice: null,
@@ -138,7 +136,7 @@ export const ComparePage = Html.component({
           Command.match({
             onSuccess: () => Message.CompletedMarkUnavailable(),
             onFailure: (error) =>
-              Message.FailedMarkUnavailable({
+              Message.FailedAction({
                 message: formatLibraryError(error, 'That site could not be marked unavailable.'),
                 stale: error._tag === 'ComparisonStaleError',
               }),
@@ -151,26 +149,12 @@ export const ComparePage = Html.component({
         mutating: false,
         banner: Banner.Notice({ text: 'Site removed from comparisons' }),
       }).run(Command.map(ClearNotice.make(), () => Message.ClearedBanner())),
-    FailedMarkUnavailable: ($, { message, stale }) => {
-      const next = $.evolve({
-        mutating: false,
-        banner: Banner.Error({ message }),
-      })
-      return stale
-        ? next.run(
-            Command.map(
-              RefreshComparison.make({ collectionId: $.props.collectionId }),
-              () => Component.noop,
-            ),
-          )
-        : next
-    },
     RequestedUndo: ($) => {
       if (!AsyncResult.isSuccess($.queries.comparison) || $.model.mutating) {
         return $.model
       }
       const { collection } = $.queries.comparison.value
-      if (!collection?.canUndoLastAction) {
+      if (!collection?.undoActionId) {
         return $.model
       }
       return $.evolve({
@@ -178,12 +162,16 @@ export const ComparePage = Html.component({
         banner: Banner.Idle(),
       }).run(
         Command.interrupt(ClearNotice),
-        UndoLastAction.make({ collectionId: collection.id }).pipe(
+        UndoLastAction.make({
+          collectionId: collection.id,
+          actionId: collection.undoActionId,
+        }).pipe(
           Command.match({
             onSuccess: ({ pair }) => Message.CompletedUndo({ restored: pair !== null }),
             onFailure: (error) =>
-              Message.FailedUndo({
+              Message.FailedAction({
                 message: formatLibraryError(error, 'The last action could not be undone.'),
+                stale: error._tag === 'ComparisonStaleError',
               }),
           }),
         ),
@@ -201,11 +189,6 @@ export const ComparePage = Html.component({
         banner: Banner.Notice({ text: 'Last action undone' }),
       }).run(Command.map(ClearNotice.make(), () => Message.ClearedBanner()))
     },
-    FailedUndo: ($, { message }) =>
-      $.evolve({
-        mutating: false,
-        banner: Banner.Error({ message }),
-      }),
     SwappedSides: ($) => $.evolve({ banner: Banner.Idle() }).run(Command.interrupt(ClearNotice)),
     ClearedBanner: ($) => $.evolve({ banner: Banner.Idle() }),
   },
@@ -213,7 +196,7 @@ export const ComparePage = Html.component({
     const canUndoEmptyState =
       AsyncResult.isSuccess(queries.comparison) &&
       queries.comparison.value.pair === null &&
-      queries.comparison.value.collection?.canUndoLastAction === true
+      Boolean(queries.comparison.value.collection?.undoActionId)
 
     return [
       HtmlSubscription.onMediaQuery('(min-width: 640px)', (supported) =>
@@ -309,14 +292,14 @@ export const ComparePage = Html.component({
                 errorMessage !== null
                   ? h.p.attr('role', 'alert').children(errorMessage)
                   : h.p(
-                      collection.canUndoLastAction
+                      collection.undoActionId !== null
                         ? 'Undo the last action or return to the collection to add more websites.'
                         : 'Return to the collection to add more websites.',
                     ),
                 h.div
                   .class('workspace-state-actions')
                   .children(
-                    collection.canUndoLastAction &&
+                    collection.undoActionId !== null &&
                       h.button
                         .class('workspace-control')
                         .attrs({ type: 'button', 'aria-keyshortcuts': 'u' })

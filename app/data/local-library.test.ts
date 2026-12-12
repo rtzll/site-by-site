@@ -5,8 +5,10 @@ import { describe, expect, it } from 'vite-plus/test'
 import {
   BackupDamagedError,
   BackupVersionError,
+  ComparisonStaleError,
   WebsiteNotInComparisonError,
 } from '../domain/library.ts'
+import { extractUrls } from '../utils/urls.ts'
 import { LocalLibrary, makeLocalLibrary } from './local-library.ts'
 
 const zeroRandom = Layer.succeed(Random.Random, {
@@ -213,18 +215,21 @@ describe('LocalLibrary (Effect)', () => {
       Effect.gen(function* () {
         const library = yield* LocalLibrary
         const beforeUndo = yield* library.getCollection(collectionId)
-        expect(beforeUndo?.canUndoLastAction).toBe(true)
+        expect(beforeUndo?.undoActionId).toBeTruthy()
 
-        expect(yield* library.undoLastAction(collectionId)).toEqual(pair)
+        expect(yield* library.undoLastAction(collectionId, beforeUndo!.undoActionId!)).toEqual(pair)
         const afterUndo = yield* library.getCollection(collectionId)
         expect(afterUndo?.comparisonCount).toBe(0)
-        expect(afterUndo?.canUndoLastAction).toBe(false)
-        expect(yield* library.undoLastAction(collectionId)).toBeNull()
+        expect(afterUndo?.undoActionId).toBeNull()
+        expect(
+          yield* Effect.flip(library.undoLastAction(collectionId, beforeUndo!.undoActionId!)),
+        ).toBeInstanceOf(ComparisonStaleError)
 
         // Skip and undo
         yield* library.recordChoice({ collectionId, pairId: pair.id, choice: 'skip' })
         yield* library.getNextPair(collectionId)
-        expect(yield* library.undoLastAction(collectionId)).toEqual(pair)
+        const skip = yield* library.getCollection(collectionId)
+        expect(yield* library.undoLastAction(collectionId, skip!.undoActionId!)).toEqual(pair)
         const afterSkipUndo = yield* library.getRanking(collectionId)
         expect(afterSkipUndo.every((site) => site.skips === 0 && site.comparisons === 0)).toBe(true)
 
@@ -236,12 +241,38 @@ describe('LocalLibrary (Effect)', () => {
         })
         const withUnavailable = yield* library.getCollection(collectionId)
         expect(withUnavailable?.unavailableCount).toBe(1)
-        expect(yield* library.undoLastAction(collectionId)).toEqual(pair)
+        expect(yield* library.undoLastAction(collectionId, withUnavailable!.undoActionId!)).toEqual(
+          pair,
+        )
         const restored = yield* library.getCollection(collectionId)
         expect(restored?.availableCount).toBe(3)
         expect(restored?.unavailableCount).toBe(0)
       }),
       { databaseName },
+    )
+  })
+
+  it('rejects a stale undo even if the same pair has been excluded again', async () => {
+    await runLibrary(
+      Effect.gen(function* () {
+        const library = yield* LocalLibrary
+        const { id } = yield* library.createCollection({
+          sourceType: 'paste',
+          websites: extractUrls('https://one.test https://two.test'),
+        })
+        const pair = yield* library.getNextPair(id)
+        const exclude = { collectionId: id, pairId: pair!.id, websiteId: pair!.left.id }
+        yield* library.markSiteUnavailable(exclude)
+        const original = yield* library.getCollection(id)
+        yield* library.undoLastAction(id, original!.undoActionId!)
+        yield* library.markSiteUnavailable(exclude)
+        const latest = yield* library.getCollection(id)
+        expect(latest!.undoActionId).not.toBe(original!.undoActionId)
+        const error = yield* Effect.flip(library.undoLastAction(id, original!.undoActionId!))
+        expect(error).toBeInstanceOf(ComparisonStaleError)
+        expect(yield* library.getCollection(id)).toEqual(latest)
+        expect(yield* library.getNextPair(id)).toBeNull()
+      }),
     )
   })
 
@@ -266,7 +297,8 @@ describe('LocalLibrary (Effect)', () => {
             websiteId: pair!.left.id,
           }),
         ).toBeNull()
-        expect(yield* library.undoLastAction(collection.id)).toEqual(pair)
+        const empty = yield* library.getCollection(collection.id)
+        expect(yield* library.undoLastAction(collection.id, empty!.undoActionId!)).toEqual(pair)
       }),
     )
   })
@@ -452,7 +484,7 @@ describe('LocalLibrary (Effect)', () => {
         })
         expect(restored?.unavailableCount).toBe(0)
         expect(restored?.availableCount).toBe(3)
-        expect(restored?.canUndoLastAction).toBe(false)
+        expect(restored?.undoActionId).toBeNull()
 
         // Remove the site that was compared in firstPair; remaining comparisons must replay cleanly.
         const removed = yield* library.removeSite({

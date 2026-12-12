@@ -39,7 +39,7 @@ const sampleCollection: CollectionSummary = {
   availableCount: 2,
   unavailableCount: 0,
   comparisonCount: 0,
-  canUndoLastAction: false,
+  undoActionId: null,
   createdAt: 1_700_000_000_000,
   updatedAt: 1_700_000_000_000,
 }
@@ -221,11 +221,11 @@ describe('Page & component state machines (HtmlScene)', () => {
           })
         })
         .resolve(SubmitChoice, {
-          collection: { ...sampleCollection, comparisonCount: 1, canUndoLastAction: true },
+          collection: { ...sampleCollection, comparisonCount: 1, undoActionId: 'action-1' },
           pair: nextPair,
         })
         .loaded('comparison', {
-          collection: { ...sampleCollection, comparisonCount: 1, canUndoLastAction: true },
+          collection: { ...sampleCollection, comparisonCount: 1, undoActionId: 'action-1' },
           pair: nextPair,
         })
 
@@ -251,7 +251,7 @@ describe('Page & component state machines (HtmlScene)', () => {
             ...sampleCollection,
             availableCount: 1,
             unavailableCount: 1,
-            canUndoLastAction: true,
+            undoActionId: 'exclusion-2',
           },
           pair: null,
         })
@@ -260,7 +260,7 @@ describe('Page & component state machines (HtmlScene)', () => {
             ...sampleCollection,
             availableCount: 1,
             unavailableCount: 1,
-            canUndoLastAction: true,
+            undoActionId: 'exclusion-2',
           },
           pair: null,
         })
@@ -268,6 +268,12 @@ describe('Page & component state machines (HtmlScene)', () => {
         .toExist()
         .click(HtmlLocator.role('button', { name: 'Undo last action' }))
         .expectHas(UndoLastAction)
+        .check((current) => {
+          const undo = current.pending.find(
+            (entry) => entry.command.name === 'library/UndoLastAction',
+          )
+          expect(undo?.command.args).toEqual({ collectionId: 'col-1', actionId: 'exclusion-2' })
+        })
         .resolve(UndoLastAction, { collection: sampleCollection, pair: nextPair })
         .loaded('comparison', { collection: sampleCollection, pair: nextPair })
 

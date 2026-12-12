@@ -47,7 +47,7 @@ export const CollectionSummary = Schema.Struct({
   availableCount: NonNegativeInt,
   unavailableCount: NonNegativeInt,
   comparisonCount: NonNegativeInt,
-  canUndoLastAction: Schema.Boolean,
+  undoActionId: Schema.NullOr(Schema.String),
   createdAt: NonNegativeInt,
   updatedAt: NonNegativeInt,
 })
