@@ -73,21 +73,27 @@ export interface LocalLibraryApi {
   readonly restoreData: (value: unknown) => Effect.Effect<RestoreSummary, LibraryError>
 }
 
+interface StoredPair extends BackupCurrentPair {
+  // Keep the original ID for exports, but never accept clicks from before a restore.
+  readonly backupId?: string
+}
+
 interface CollectionRecord extends BackupCollection {
+  readonly currentPair: StoredPair | null
   readonly lastComparisonAction?: LastComparisonAction | null
 }
 
 type LastComparisonAction =
   | {
       readonly kind: 'choice'
-      readonly pair: BackupCurrentPair
+      readonly pair: StoredPair
       readonly comparisonId: string
       readonly websites: readonly [WebsiteRecord, WebsiteRecord]
     }
   | {
       readonly kind: 'unavailable'
       readonly actionId?: string
-      readonly pair: BackupCurrentPair
+      readonly pair: StoredPair
       readonly websites: readonly [WebsiteRecord]
     }
 
@@ -97,6 +103,15 @@ function undoActionId(action: LastComparisonAction | null | undefined) {
   }
   // Exclusions saved before action IDs were added still have their original pair.
   return action.kind === 'choice' ? action.comparisonId : (action.actionId ?? action.pair.id)
+}
+
+function exportCollection(collection: CollectionRecord): BackupCollection {
+  const { lastComparisonAction: _action, currentPair, ...record } = collection
+  if (!currentPair) {
+    return { ...record, currentPair: null }
+  }
+  const { backupId, ...pair } = currentPair
+  return { ...record, currentPair: { ...pair, id: backupId ?? pair.id } }
 }
 
 interface SiteBySiteDatabase extends DBSchema {
@@ -843,9 +858,7 @@ export function makeLocalLibrary(
               format: 'site-by-site-library' as const,
               version: 1 as const,
               exportedAt: new Date(timestamp).toISOString(),
-              collections: collections.map(
-                ({ lastComparisonAction: _lastComparisonAction, ...record }) => record,
-              ),
+              collections: collections.map(exportCollection),
               websites,
               comparisons,
             }
@@ -868,8 +881,14 @@ export function makeLocalLibrary(
               collectionStore.clear(),
               websiteStore.clear(),
               comparisonStore.clear(),
-              ...backup.collections.map((collection) =>
-                collectionStore.add({ ...collection, lastComparisonAction: null }),
+              ...backup.collections.map(({ currentPair, ...collection }) =>
+                collectionStore.add({
+                  ...collection,
+                  currentPair: currentPair
+                    ? { ...currentPair, backupId: currentPair.id, id: createId() }
+                    : null,
+                  lastComparisonAction: null,
+                }),
               ),
               ...backup.websites.map((website) => websiteStore.add(website)),
               ...backup.comparisons.map((comparison) => comparisonStore.add(comparison)),

@@ -387,7 +387,17 @@ describe('LocalLibrary (Effect)', () => {
         })
         expect(yield* target.getCollection(staleCollection.id)).toBeNull()
         expect(yield* target.getRanking(exported.sourceCollectionId)).toEqual(exported.ranking)
-        expect(yield* target.getNextPair(exported.sourceCollectionId)).toEqual(exported.currentPair)
+        const pair = yield* target.getNextPair(exported.sourceCollectionId)
+        expect(pair).toEqual({ ...exported.currentPair, id: expect.any(String) })
+        expect(pair!.id).not.toBe(exported.currentPair!.id)
+        const staleVote = yield* Effect.flip(
+          target.recordChoice({
+            collectionId: exported.sourceCollectionId,
+            pairId: exported.currentPair!.id,
+            choice: 'left',
+          }),
+        )
+        expect(staleVote).toBeInstanceOf(ComparisonStaleError)
         expect(yield* target.exportData()).toEqual(exported.backup)
       }),
       { isoDate },
