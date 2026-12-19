@@ -61,6 +61,7 @@
     "entry": [
       "app/styles.css",
       "app/site-by-site.e2e.ts",
+      "tests/serve.ts",
       "tests/properties/*.ts",
       "vitest.e2e.config.ts",
       "workers/app.ts",

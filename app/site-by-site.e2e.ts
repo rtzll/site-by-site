@@ -1,6 +1,5 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import * as net from 'node:net'
-import { join } from 'node:path'
 
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test'
@@ -144,31 +143,17 @@ describe('saved collection navigation (e2e)', () => {
     delete buildEnv.VITEST
     delete buildEnv.VITEST_POOL_ID
     delete buildEnv.VITEST_WORKER_ID
-    execFileSync('vp', ['build'], {
+    execFileSync('cf', ['build'], {
       cwd: process.cwd(),
       env: buildEnv,
       stdio: 'pipe',
     })
     const port = await findOpenPort()
     baseUrl = `http://127.0.0.1:${port}`
-    serverProcess = spawn(
-      join(process.cwd(), 'node_modules/.bin/wrangler'),
-      [
-        'dev',
-        '--local',
-        '--config',
-        'build/server/wrangler.json',
-        '--ip',
-        '127.0.0.1',
-        '--port',
-        String(port),
-        '--show-interactive-dev-session=false',
-      ],
-      {
-        cwd: process.cwd(),
-        stdio: 'pipe',
-      },
-    )
+    serverProcess = spawn(process.execPath, ['tests/serve.ts', String(port)], {
+      env: buildEnv,
+      stdio: 'pipe',
+    })
     await waitForServer(baseUrl)
     browser = await chromium.launch()
   })
