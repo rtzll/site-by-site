@@ -3,12 +3,5 @@
   "semi": false,
   "singleQuote": true,
   "sortImports": true,
-  "ignorePatterns": [
-    "build/",
-    "db/",
-    "dist/",
-    "public/",
-    "worker-configuration.d.ts",
-    "pnpm-lock.yaml"
-  ]
+  "ignorePatterns": ["build/", "db/", "dist/", "public/", ".cloudflare/", "pnpm-lock.yaml"]
 }

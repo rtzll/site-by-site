@@ -29,5 +29,5 @@
     "unicorn/prefer-ternary": "off",
     "unicorn/throw-new-error": "off"
   },
-  "ignorePatterns": ["build/", "dist/", "public/", "worker-configuration.d.ts"]
+  "ignorePatterns": ["build/", "dist/", "public/", ".cloudflare/"]
 }

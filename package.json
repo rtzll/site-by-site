@@ -11,24 +11,24 @@
   "type": "module",
   "sideEffects": false,
   "scripts": {
-    "build": "vp build",
-    "build:preview": "CLOUDFLARE_ENV=preview vp build",
-    "check": "vp run fmt:check && vp run lint && vp test run && tsc && knip && vp build",
-    "deploy": "vp build && wrangler deploy",
-    "deploy:preview": "vp run build:preview && wrangler deploy",
-    "dev": "vp dev",
+    "build": "cf build",
+    "build:preview": "cf build --mode preview",
+    "check": "vp run fmt:check && vp run lint && vp test run && tsc && knip && cf build",
+    "deploy": "cf deploy",
+    "deploy:preview": "cf previews deploy",
+    "dev": "cf dev",
     "fmt": "vp fmt -c .oxfmtrc.json --write .",
     "fmt:check": "vp fmt -c .oxfmtrc.json --check .",
     "knip": "knip",
     "lint": "vp lint -c .oxlintrc.json .",
     "lint:fix": "vp lint -c .oxlintrc.json --fix .",
-    "preview": "vp build && wrangler dev --local --config build/server/wrangler.json",
+    "preview": "cf build && vp preview",
     "test": "vp test run",
     "test:e2e": "vp test run --config vitest.e2e.config.ts",
     "test:properties": "node tests/properties/run.ts",
     "test:watch": "vp test",
     "typecheck": "tsc",
-    "types": "wrangler types --include-runtime=false"
+    "types": "cf workers types"
   },
   "dependencies": {
     "effect": "4.2.0",
@@ -36,18 +36,18 @@
   },
   "devDependencies": {
     "@antithesishq/bombadil": "^0.8.1",
-    "@cloudflare/vite-plugin": "^1.72.1",
-    "@cloudflare/vitest-plugin": "^1.10.3",
+    "@cloudflare/vite-plugin": "2.2.0",
+    "@cloudflare/vitest-plugin": "^1.11.3",
     "@cloudflare/workers-types": "^5.20261203.1",
     "@types/node": "^24.19.4",
+    "cf": "1.2.0",
     "fake-indexeddb": "^6.2.9",
     "knip": "^6.52.0",
     "playwright": "1.65.2",
     "typescript": "^7.0.2",
     "vite": "catalog:",
     "vite-plus": "catalog:",
-    "vitest": "catalog:",
-    "wrangler": "^4.171.0"
+    "vitest": "catalog:"
   },
   "overrides": {
     "vite@*": "catalog:",
@@ -62,7 +62,9 @@
       "app/styles.css",
       "app/site-by-site.e2e.ts",
       "tests/properties/*.ts",
-      "vitest.e2e.config.ts"
+      "vitest.e2e.config.ts",
+      "workers/app.ts",
+      "cloudflare.config.ts"
     ]
   }
 }
