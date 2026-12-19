@@ -20,7 +20,7 @@ vp install --frozen-lockfile
 vp run dev
 ```
 
-Run the built Worker locally through Wrangler:
+Run the built Worker locally with Vite preview:
 
 ```sh
 vp run preview
@@ -97,12 +97,12 @@ vp run deploy
 
 Cloudflare GitHub integration settings:
 
-| Setting                       | Value                                |
-| ----------------------------- | ------------------------------------ |
-| Production branch             | `main`                               |
-| Build command                 | `pnpm run build`                     |
-| Deploy command                | `pnpm exec wrangler deploy`          |
-| Non-production deploy command | `pnpm exec wrangler versions upload` |
-| Root directory                | `.`                                  |
+| Setting                       | Value                          |
+| ----------------------------- | ------------------------------ |
+| Production branch             | `main`                         |
+| Build command                 | Leave empty                    |
+| Deploy command                | `pnpm exec cf deploy`          |
+| Non-production deploy command | `pnpm exec cf previews deploy` |
+| Root directory                | `.`                            |
 
-The Cloudflare Worker name must match `site-by-site-christianrotzoll-com` in `wrangler.jsonc`.
+The Cloudflare Worker name must match `site-by-site-christianrotzoll-com` in `cloudflare.config.ts`.
