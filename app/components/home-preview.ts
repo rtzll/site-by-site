@@ -160,19 +160,16 @@ export const HomePreview = Html.component({
                 model.swapped ? 'home-preview-visible-right' : 'home-preview-visible-left',
               )
               .children(
-                h.div
-                  .class('home-preview-page home-preview-page-left')
-                  .children(
-                    h.p.class('home-preview-site-eyebrow').children('Edition 04'),
-                    h.strong
-                      .class('home-preview-site-title')
-                      .children('Objects for', h.br, 'quiet rooms.'),
-                    h.div.class('home-preview-object home-preview-object-left'),
-                    h.div
-                      .class('home-preview-site-detail home-preview-site-detail-left')
-                      .children(h.span('Oak'), h.span('Linen'), h.span('Steel')),
-                    h.p.class('home-preview-site-meta').children('Made slowly in Berlin.'),
+                h.div.class('home-preview-page home-preview-studio').children(
+                  h.strong('Studio'),
+                  h.svg.attrs({ viewBox: '0 0 24 24', fill: 'none' }).children(
+                    h.path.attrs({
+                      d: 'M4 7h16l1 14H3L4 7Zm4 1V6a4 4 0 0 1 8 0v2',
+                      stroke: 'currentColor',
+                      'stroke-width': '1.7',
+                    }),
                   ),
+                ),
               ),
             h.div
               .class(
@@ -180,19 +177,18 @@ export const HomePreview = Html.component({
                 model.swapped ? 'home-preview-visible-left' : 'home-preview-visible-right',
               )
               .children(
-                h.div
-                  .class('home-preview-page home-preview-page-right')
-                  .children(
-                    h.p.class('home-preview-site-eyebrow').children('Field note 12'),
-                    h.strong
-                      .class('home-preview-site-title')
-                      .children('Ideas for', h.br, 'loud places.'),
-                    h.div.class('home-preview-object home-preview-object-right'),
-                    h.div
-                      .class('home-preview-site-detail home-preview-site-detail-right')
-                      .children(h.span('52.5200° N'), h.span('13.4050° E'), h.span('Night / 24°C')),
-                    h.p.class('home-preview-site-meta').children('Recorded after midnight.'),
+                h.div.class('home-preview-page home-preview-journal').children(
+                  h.svg.attrs({ viewBox: '0 0 36 24', fill: 'none' }).children(
+                    h.path.attrs({
+                      d: 'M2 21 14 3l12 18H2Zm13 0L25 7l9 14H15Z',
+                      stroke: 'currentColor',
+                      'stroke-width': '2.5',
+                      'stroke-linejoin': 'round',
+                    }),
                   ),
+                  h.span.class('home-preview-menu'),
+                  h.span.class('home-preview-journal-title').children('Fieldnotes'),
+                ),
               ),
             h.div
               .class('home-preview-status home-preview-status-left')

@@ -176,7 +176,7 @@ describe('saved collection navigation (e2e)', () => {
       page.on('pageerror', (error) => pageErrors.push(error.message))
       page.on('response', (response) => {
         const url = new URL(response.url())
-        if (url.origin === baseUrl && url.pathname.startsWith('/assets/')) {
+        if (url.origin === baseUrl) {
           assetStatuses.set(url.pathname, response.status())
         }
       })
@@ -189,6 +189,8 @@ describe('saved collection navigation (e2e)', () => {
       })
       expect([...assetStatuses.keys()].some((pathname) => pathname.endsWith('.js'))).toBe(true)
       expect([...assetStatuses.keys()].some((pathname) => pathname.endsWith('.css'))).toBe(true)
+      expect(assetStatuses.get('/studio.webp')).toBe(200)
+      expect(assetStatuses.get('/fieldnotes.webp')).toBe(200)
       expect([...assetStatuses.values()].every((status) => status === 200)).toBe(true)
       expect(pageErrors).toEqual([])
     })
@@ -668,10 +670,9 @@ describe('saved collection navigation (e2e)', () => {
         const midpoint = previewBounds.left + previewBounds.width / 2
         const leftScene = bounds('.home-preview-left')
         const rightScene = bounds('.home-preview-right')
-        const leftObject = bounds('.home-preview-object-left')
-        const rightObject = bounds('.home-preview-object-right')
-        const leftDetail = bounds('.home-preview-site-detail-left')
-        const rightDetail = bounds('.home-preview-site-detail-right')
+        const title = bounds('.home-preview-journal-title')
+        const bag = bounds('.home-preview-studio svg')
+        const mountains = bounds('.home-preview-journal svg')
         const leftStatus = bounds('.home-preview-status-left')
         const rightStatus = bounds('.home-preview-status-right')
         const dock = bounds('.home-preview-dock')
@@ -683,10 +684,9 @@ describe('saved collection navigation (e2e)', () => {
           scenesFillPreview:
             leftScene.width >= previewBounds.width - 2 &&
             rightScene.width >= previewBounds.width - 2,
-          leftObjectCrossesMidpoint: leftObject.left < midpoint && leftObject.right > midpoint,
-          rightObjectCrossesMidpoint: rightObject.left < midpoint && rightObject.right > midpoint,
-          leftRevealIsConcealed: leftDetail.left > midpoint,
-          rightRevealIsConcealed: rightDetail.right < midpoint,
+          titleCrossesMidpoint: title.left < midpoint && title.right > midpoint,
+          leftRevealIsConcealed: bag.left > midpoint,
+          rightRevealIsConcealed: mountains.right < midpoint,
           overlaysStayInside: overlays.every(
             (overlay) =>
               overlay.left >= previewBounds.left &&
@@ -703,8 +703,7 @@ describe('saved collection navigation (e2e)', () => {
       })
       expect(previewGeometry.height).toBe(176)
       expect(previewGeometry.scenesFillPreview).toBe(true)
-      expect(previewGeometry.leftObjectCrossesMidpoint).toBe(true)
-      expect(previewGeometry.rightObjectCrossesMidpoint).toBe(true)
+      expect(previewGeometry.titleCrossesMidpoint).toBe(true)
       expect(previewGeometry.leftRevealIsConcealed).toBe(true)
       expect(previewGeometry.rightRevealIsConcealed).toBe(true)
       expect(previewGeometry.overlaysStayInside).toBe(true)
@@ -724,6 +723,12 @@ describe('saved collection navigation (e2e)', () => {
       }))
       const previewBox = await preview.boundingBox()
       expect(previewBox).not.toBeNull()
+      const pageContents = preview.locator('.home-preview-page, .home-preview-page > *')
+      const layout = () =>
+        pageContents.evaluateAll((nodes) =>
+          nodes.map((node) => node.getBoundingClientRect().toJSON()),
+        )
+      const initialLayout = await layout()
       await page.mouse.move(
         previewBox!.x + previewBox!.width / 2,
         previewBox!.y + previewBox!.height / 2,
@@ -746,6 +751,7 @@ describe('saved collection navigation (e2e)', () => {
           .clipPath,
       }))
       expect(draggedState.percent).toBeGreaterThan(75)
+      expect(await layout()).toEqual(initialLayout)
       expect(draggedState.left).not.toBe(initialClipPaths.left)
       expect(draggedState.right).not.toBe(initialClipPaths.right)
 
@@ -781,6 +787,7 @@ describe('saved collection navigation (e2e)', () => {
       expect(swappedPreview.rightSiteClip).toBe(initialClipPaths.left)
       expect(swappedPreview.leftDomain).toBe('fieldnotes.test')
       expect(swappedPreview.rightDomain).toBe('studio.test')
+      expect(await layout()).toEqual(initialLayout)
 
       await page.getByLabel('Links').focus()
       await page.keyboard.press('s')

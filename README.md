@@ -4,6 +4,8 @@
 
 Import a browser bookmarks file, paste a list of URLs, or start with the bundled 34-site demo. Collections, choices, and rankings stay in IndexedDB in your browser.
 
+The homepage demo and link preview use adapted photos of a [desk lamp by Aashish Chandra](https://unsplash.com/photos/LoD801xyx2A) and [mountains by Alessio Soggetti](https://unsplash.com/photos/PdGBci-4jR8) under the [Unsplash License](https://unsplash.com/license).
+
 ## Tech Stack
 
 - **Framework**: [Effect UI](https://ui.effect.website/) with Effect v4
