@@ -12,6 +12,14 @@ import { AppRoute, collectionHref } from '../routes.ts'
 import { parseBookmarkHtml } from '../utils/bookmarks.ts'
 import { extractUrls } from '../utils/urls.ts'
 
+const homeUrl = 'https://site-by-site.christianrotzoll.com/'
+const shareTitle = 'Site by Site · Rank your bookmarks, two at a time'
+const shareImage = `${homeUrl}social.jpg`
+const shareAlt =
+  'Rank your bookmarks, two at a time. A slider compares a lighting shop with a mountain journal.'
+const description =
+  'Compare two websites, pick your favorite and build a ranking of your bookmarks. Your choices stay in this browser.'
+
 const Message = UiSchema.TaggedEnum({
   ChangedLinksText: { value: Schema.String },
   SubmittedLinks: { text: Schema.String },
@@ -171,6 +179,19 @@ export const HomePage = Html.component({
     Head.title('Site by Site · Rank website inspiration'),
     HtmlHead.bodyClass('home-body'),
     HtmlHead.meta({ name: 'theme-color', content: '#ffffff' }),
+    HtmlHead.link({ rel: 'canonical', href: homeUrl }),
+    HtmlHead.meta({ name: 'description', content: description }),
+    HtmlHead.meta({ property: 'og:type', content: 'website' }),
+    HtmlHead.meta({ property: 'og:url', content: homeUrl }),
+    HtmlHead.meta({ property: 'og:title', content: shareTitle }),
+    HtmlHead.meta({ property: 'og:description', content: description }),
+    HtmlHead.meta({ property: 'og:image', content: shareImage }),
+    HtmlHead.meta({ property: 'og:image:width', content: '1200' }),
+    HtmlHead.meta({ property: 'og:image:height', content: '630' }),
+    HtmlHead.meta({ property: 'og:image:alt', content: shareAlt }),
+    HtmlHead.meta({ name: 'twitter:card', content: 'summary_large_image' }),
+    HtmlHead.meta({ name: 'twitter:image', content: shareImage }),
+    HtmlHead.meta({ name: 'twitter:image:alt', content: shareAlt }),
   ],
   view: (h, model) => {
     const libraryReady = AsyncResult.isSuccess(h.queries.collections)

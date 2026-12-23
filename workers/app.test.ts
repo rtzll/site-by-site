@@ -33,6 +33,11 @@ describe('worker SSR routes', () => {
     expect(html).toContain('class="home-body"')
     expect(html).toContain('name="theme-color" content="#ffffff"')
     expect(html).toContain('href="/favicon.svg"')
+    const image = 'https://site-by-site.christianrotzoll.com/social.jpg'
+    expect(html).toContain(`property="og:image" content="${image}"`)
+    expect(html).toContain(`name="twitter:image" content="${image}"`)
+    expect(html).toContain('name="twitter:card" content="summary_large_image"')
+    expect(html).toContain('property="og:image:alt"')
     expect(html).toContain('<script type="application/json" id="state">')
   })
 
@@ -52,6 +57,7 @@ describe('worker SSR routes', () => {
         expect(response.status).toBe(200)
         const html = await response.text()
         expect(html).toContain('Opening your local library…')
+        expect(html).not.toContain('property="og:image"')
         expect(html).toContain(`class="${expectedBodyClass}"`)
         expect(html).toContain(`name="theme-color" content="${expectedThemeColor}"`)
         expect(html).not.toContain('class="app-header"')
