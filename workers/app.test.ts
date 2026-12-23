@@ -32,6 +32,7 @@ describe('worker SSR routes', () => {
     expect(html).toContain('https://rsms.me/inter/inter.css')
     expect(html).toContain('class="home-body"')
     expect(html).toContain('name="theme-color" content="#ffffff"')
+    expect(html).toContain('href="/favicon.svg"')
     expect(html).toContain('<script type="application/json" id="state">')
   })
 
