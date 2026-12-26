@@ -349,10 +349,10 @@ describe('Site by Site Effect UI app', () => {
         )
 
         yield* router.navigate(collectionHref(collectionId))
-        yield* waitUntil(
-          () => play.root.all(HtmlLocator.role('button', { name: 'Delete collection' })).length > 0,
-        )
-        yield* play.click(HtmlLocator.role('button', { name: 'Delete collection' }))
+        // The native details disclosure is exercised in the browser suite.
+        const deleteButton = HtmlLocator.role('button', { name: 'Delete collection', hidden: true })
+        yield* waitUntil(() => play.root.all(deleteButton).length > 0)
+        yield* play.click(deleteButton)
         yield* waitUntil(() => router.location().url === '/')
         expect(yield* library.listCollections()).toEqual([])
       }).pipe(Effect.scoped, Effect.provide(layers)),

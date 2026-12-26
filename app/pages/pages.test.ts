@@ -111,6 +111,9 @@ const unavailableSite: WebsiteRecord = {
   updatedAt: 1_700_000_000_000,
 }
 
+// HtmlScene leaves the native settings disclosures collapsed.
+const settingsButton = (name: string) => HtmlLocator.role('button', { name, hidden: true })
+
 describe('Page & component state machines (HtmlScene)', () => {
   it('handles CollectionPage loading, renaming via h.isRunning, unavailable sites, and deletion synchronously', () => {
     Effect.gen(function* () {
@@ -125,8 +128,8 @@ describe('Page & component state machines (HtmlScene)', () => {
 
       // Renaming drives Saving… state via h.isRunning(RenameCollection).
       s.type(HtmlLocator.label('Collection name'), 'Typography')
-        .click(HtmlLocator.role('button', { name: 'Rename' }))
-        .expect(HtmlLocator.role('button', { name: 'Saving…' }))
+        .click(settingsButton('Rename'))
+        .expect(settingsButton('Saving…'))
         .toBeDisabled()
         .expectExact(RenameCollection)
         .check((current) => {
@@ -142,7 +145,7 @@ describe('Page & component state machines (HtmlScene)', () => {
 
       // Whitespace-only rename resets the draft without issuing RenameCollection.
       s.type(HtmlLocator.label('Collection name'), '   ')
-        .click(HtmlLocator.role('button', { name: 'Rename' }))
+        .click(settingsButton('Rename'))
         .expectNone()
         .expect(HtmlLocator.role('heading', { name: 'Typography' }))
         .toExist()
@@ -151,14 +154,14 @@ describe('Page & component state machines (HtmlScene)', () => {
 
       // Invalid URLs fail client-side without issuing AddWebsites.
       s.type(HtmlLocator.label('Website links'), 'not a url')
-        .click(HtmlLocator.role('button', { name: 'Add websites' }))
+        .click(settingsButton('Add websites'))
         .expect(HtmlLocator.role('alert'))
         .toHaveText('No valid website URLs were found.')
         .expectNone()
 
       // Valid URLs issue AddWebsites and clear the draft on success.
       s.type(HtmlLocator.label('Website links'), 'https://gamma.test')
-        .click(HtmlLocator.role('button', { name: 'Add websites' }))
+        .click(settingsButton('Add websites'))
         .expectHas(AddWebsites)
         .resolve(AddWebsites, { ...sampleCollection, websiteCount: 3, availableCount: 3 })
         .expect(HtmlLocator.label('Website links'))
@@ -170,20 +173,20 @@ describe('Page & component state machines (HtmlScene)', () => {
         .loaded('ranking', { collection: withUnavailable, ranking: [unavailableSite] })
         .expect(Locator.text('Unavailable websites (1)'))
         .toExist()
-        .click(HtmlLocator.role('button', { name: 'Restore' }))
-        .expect(HtmlLocator.role('button', { name: 'Restoring…' }))
+        .click(settingsButton('Restore'))
+        .expect(settingsButton('Restoring…'))
         .toBeDisabled()
         .expectExact(RestoreSite)
         .resolve(RestoreSite, sampleCollection)
-        .click(HtmlLocator.role('button', { name: 'Remove' }))
-        .expect(HtmlLocator.role('button', { name: 'Removing…' }))
+        .click(settingsButton('Remove'))
+        .expect(settingsButton('Removing…'))
         .toBeDisabled()
         .expectExact(RemoveSite)
         .resolve(RemoveSite, { ...sampleCollection, websiteCount: 1, availableCount: 1 })
 
       // Deleting issues DeleteCollection, shows Deleting… via h.isRunning, and navigates home.
-      s.click(HtmlLocator.role('button', { name: 'Delete collection' }))
-        .expect(HtmlLocator.role('button', { name: 'Deleting…' }))
+      s.click(settingsButton('Delete collection'))
+        .expect(settingsButton('Deleting…'))
         .toBeDisabled()
         .expectExact(DeleteCollection)
         .resolve(DeleteCollection, [])

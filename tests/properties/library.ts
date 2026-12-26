@@ -8,7 +8,8 @@ export * from '@antithesishq/bombadil/browser/defaults/properties'
 
 // Keep the exact file produced by Export backup in the test tab for later imports.
 async function exportFile(document: Document) {
-  const create = URL.createObjectURL
+  const original = Object.getOwnPropertyDescriptor(URL, 'createObjectURL')!
+  const create = URL.createObjectURL.bind(URL)
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const file = await new Promise<Blob>((resolve, reject) => {
@@ -17,13 +18,13 @@ async function exportFile(document: Document) {
         if (blob instanceof Blob && blob.type === 'application/json') {
           resolve(blob)
         }
-        return create.call(URL, blob)
+        return create(blob)
       }
       document.querySelector<HTMLButtonElement>('.home-backup-controls button')!.click()
     })
     return await file.text()
   } finally {
-    URL.createObjectURL = create
+    Object.defineProperty(URL, 'createObjectURL', original)
     clearTimeout(timer)
   }
 }
