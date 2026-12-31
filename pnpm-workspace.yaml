@@ -8,3 +8,4 @@ catalog:
 overrides:
   vite@*: 'catalog:'
   vitest@*: 'catalog:'
+  ws: 8.23.4
