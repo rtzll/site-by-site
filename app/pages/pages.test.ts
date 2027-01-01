@@ -133,7 +133,7 @@ describe('Page & component state machines (HtmlScene)', () => {
         .toBeDisabled()
         .expectExact(RenameCollection)
         .check((current) => {
-          expect(current.pending[0]!.command.args).toEqual({
+          expect(current.pending[0].command.args).toEqual({
             collectionId: 'col-1',
             name: 'Typography',
           })
@@ -358,12 +358,12 @@ describe('Page & component state machines (HtmlScene)', () => {
 
       s.loaded('ranking', {
         collection: rankedCollection,
-        ranking: [sampleBackup.websites[0]!, unavailableSite],
+        ranking: [sampleBackup.websites[0], unavailableSite],
       })
         .click(HtmlLocator.role('button', { name: 'Export ranking as Markdown' }))
         .expectExact(ExportRanking)
         .check((current) => {
-          expect(current.pending[0]!.command.args).toMatchObject({
+          expect(current.pending[0].command.args).toMatchObject({
             collectionName: 'Design references',
             format: 'markdown',
           })
@@ -372,7 +372,7 @@ describe('Page & component state machines (HtmlScene)', () => {
         .click(HtmlLocator.role('button', { name: 'Export ranking as CSV' }))
         .expectExact(ExportRanking)
         .check((current) => {
-          expect(current.pending[0]!.command.args).toMatchObject({
+          expect(current.pending[0].command.args).toMatchObject({
             collectionName: 'Design references',
             format: 'csv',
           })

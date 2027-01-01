@@ -896,7 +896,7 @@ describe('saved collection navigation (e2e)', () => {
         () => document.querySelectorAll('.home-library-list a').length === 2,
       )
 
-      await page.locator('input[name="backup"]').setInputFiles(backupPath!)
+      await page.locator('input[name="backup"]').setInputFiles(backupPath)
       await page.getByText(/This backup contains 1 collection and 2 websites/).waitFor()
       await page.getByRole('button', { name: 'Replace library' }).click()
       await page.getByText('Restored 1 collection and 2 websites.', { exact: true }).waitFor()
@@ -1071,7 +1071,7 @@ describe('saved collection navigation (e2e)', () => {
         const download = home.waitForEvent('download')
         await home.getByRole('button', { name: 'Export backup' }).click()
         const backup = await download
-        const file = (await backup.path())!
+        const file = await backup.path()
         const input = home.locator('input[name="backup"]')
         await input.setInputFiles(file)
         const replace = home.locator('.home-backup-confirmation button:last-child')

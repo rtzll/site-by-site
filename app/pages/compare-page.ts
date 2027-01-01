@@ -217,7 +217,7 @@ export const ComparePage = Html.component({
     HtmlHead.meta({ name: 'theme-color', content: '#111111' }),
   ],
   view: (h, model) => {
-    const renderState = (content: View.Input<typeof Message.Type, never>) =>
+    const renderState = (content: View.Input<typeof Message.Type>) =>
       h.div
         .class('app-shell workspace-shell')
         .children(h.main.class('workspace-main isolate').children(content))

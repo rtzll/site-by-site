@@ -117,7 +117,7 @@ describe('LocalLibrary (Effect)', () => {
         })
 
         const ranking = yield* library.getRanking(collection.id)
-        expect(pickRankingFields(ranking[0]!)).toEqual({
+        expect(pickRankingFields(ranking[0])).toEqual({
           id: pair!.left.id,
           rating: 1020,
           wins: 1,
@@ -330,9 +330,9 @@ describe('LocalLibrary (Effect)', () => {
           choice: 'left',
         })
         const currentPair = yield* source.getNextPair(sourceCollection.id)
-        const backup = yield* source.exportData()
+        const backup = yield* source.exportData
         const ranking = yield* source.getRanking(sourceCollection.id)
-        expect('lastComparisonAction' in backup.collections[0]!).toBe(false)
+        expect('lastComparisonAction' in backup.collections[0]).toBe(false)
         return { backup, sourceCollectionId: sourceCollection.id, currentPair, ranking }
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(zeroRandom, fixedClock(isoDate)))),
     )
@@ -358,7 +358,7 @@ describe('LocalLibrary (Effect)', () => {
         const damaged = structuredClone(exported.backup) as unknown as {
           websites: { collectionId: string }[]
         }
-        damaged.websites[0]!.collectionId = 'missing-collection'
+        damaged.websites[0].collectionId = 'missing-collection'
         const damagedError = yield* Effect.flip(target.restoreData(damaged, expected))
         expect(damagedError).toBeInstanceOf(BackupDamagedError)
 
@@ -402,7 +402,7 @@ describe('LocalLibrary (Effect)', () => {
           }),
         )
         expect(staleVote).toBeInstanceOf(ComparisonStaleError)
-        expect(yield* target.exportData()).toEqual(exported.backup)
+        expect(yield* target.exportData).toEqual(exported.backup)
       }),
       { isoDate },
     )
@@ -424,16 +424,16 @@ describe('LocalLibrary (Effect)', () => {
           choice: 'left',
         })
         const latest = yield* library.getCollection(collection.id)
-        const backup = yield* library.exportData()
+        const backup = yield* library.exportData
         fail = true
         expect(yield* Effect.flip(library.restoreData(backup, [latest!]))).toBeInstanceOf(
           StorageError,
         )
-        expect(yield* library.exportData()).toEqual(backup)
+        expect(yield* library.exportData).toEqual(backup)
         expect(
           yield* Effect.flip(library.undoLastAction(collection.id, latest!.undoActionId!)),
         ).toBeInstanceOf(StorageError)
-        expect(yield* library.exportData()).toEqual(backup)
+        expect(yield* library.exportData).toEqual(backup)
       }),
       {
         isoDate: '2026-07-19T12:00:00.000Z',
@@ -456,25 +456,25 @@ describe('LocalLibrary (Effect)', () => {
           websites: extractUrls('https://one.test https://two.test'),
         } as const
         const first = yield* library.createCollection(input)
-        const backup = yield* library.exportData()
+        const backup = yield* library.exportData
         expect(backup.collections[0]).not.toHaveProperty('revision')
         const second = yield* library.createCollection(input)
         expect(yield* Effect.flip(library.restoreData(backup, [first]))).toBeInstanceOf(
           LibraryChangedError,
         )
 
-        const expected = yield* library.listCollections()
+        const expected = yield* library.listCollections
         const pair = yield* library.getNextPair(second.id)
         yield* library.recordChoice({ collectionId: second.id, pairId: pair!.id, choice: 'left' })
-        const voted = yield* library.exportData()
+        const voted = yield* library.exportData
         expect(yield* Effect.flip(library.restoreData(backup, expected))).toBeInstanceOf(
           LibraryChangedError,
         )
-        expect(yield* library.exportData()).toEqual(voted)
+        expect(yield* library.exportData).toEqual(voted)
 
-        const latest = yield* library.listCollections()
+        const latest = yield* library.listCollections
         yield* library.restoreData(backup, latest)
-        expect(yield* library.exportData()).toEqual(backup)
+        expect(yield* library.exportData).toEqual(backup)
         expect(yield* Effect.flip(library.restoreData(voted, [first]))).toBeInstanceOf(
           LibraryChangedError,
         )
@@ -519,7 +519,7 @@ describe('LocalLibrary (Effect)', () => {
           },
         )
         expect(yield* library.getCollection(id)).toBeNull()
-        expect(yield* library.exportData()).toMatchObject({
+        expect(yield* library.exportData).toMatchObject({
           collections: [],
           websites: [],
           comparisons: [],
@@ -559,9 +559,9 @@ describe('LocalLibrary (Effect)', () => {
         expect(yield* library.deleteCollection(target.id)).toBe(true)
         expect(yield* library.getCollection(target.id)).toBeNull()
         expect(yield* library.getRanking(target.id)).toEqual([])
-        expect((yield* library.listCollections()).map((c) => c.id)).toEqual([kept.id])
+        expect((yield* library.listCollections).map((c) => c.id)).toEqual([kept.id])
 
-        const exported = yield* library.exportData()
+        const exported = yield* library.exportData
         expect(exported.collections.map((c) => c.id)).toEqual([kept.id])
         expect(exported.websites).toHaveLength(2)
         expect(exported.comparisons).toHaveLength(0)
@@ -617,9 +617,9 @@ describe('LocalLibrary (Effect)', () => {
         expect(restored?.availableCount).toBe(3)
         expect(restored?.undoActionId).toBeNull()
 
-        const beforeStaleRemoval = yield* library.exportData()
+        const beforeStaleRemoval = yield* library.exportData
         yield* library.removeSite({ collectionId: created.id, websiteId: markedId })
-        expect(yield* library.exportData()).toEqual(beforeStaleRemoval)
+        expect(yield* library.exportData).toEqual(beforeStaleRemoval)
 
         // Exclude a participant of the first comparison before removing it.
         const pair = yield* library.getNextPair(created.id)
@@ -636,7 +636,7 @@ describe('LocalLibrary (Effect)', () => {
         expect(ranking).toHaveLength(2)
         expect(ranking.map((row) => row.id)).not.toContain(removedId)
 
-        const backup = yield* library.exportData()
+        const backup = yield* library.exportData
         expect(backup.websites).toHaveLength(2)
         expect(
           backup.comparisons.every(

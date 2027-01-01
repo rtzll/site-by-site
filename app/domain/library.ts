@@ -291,46 +291,59 @@ export const RestoreSummary = Schema.Struct({
 })
 export type RestoreSummary = typeof RestoreSummary.Type
 
-export class LibraryOpenError extends Schema.TaggedError<LibraryOpenError>()('LibraryOpenError', {
+export class LibraryOpenError extends Schema.TaggedError<
+  LibraryOpenError,
+  { readonly brand: unique symbol }
+>()('LibraryOpenError', {
   reason: Schema.String,
 }) {}
 
-export class StorageError extends Schema.TaggedError<StorageError>()('StorageError', {
+export class StorageError extends Schema.TaggedError<
+  StorageError,
+  { readonly brand: unique symbol }
+>()('StorageError', {
   operation: Schema.String,
   reason: Schema.String,
 }) {}
 
-export class ComparisonStaleError extends Schema.TaggedError<ComparisonStaleError>()(
-  'ComparisonStaleError',
-  {},
-) {}
+export class ComparisonStaleError extends Schema.TaggedError<
+  ComparisonStaleError,
+  { readonly brand: unique symbol }
+>()('ComparisonStaleError', {}) {}
 
-export class WebsiteMissingError extends Schema.TaggedError<WebsiteMissingError>()(
-  'WebsiteMissingError',
-  {},
-) {}
+export class WebsiteMissingError extends Schema.TaggedError<
+  WebsiteMissingError,
+  { readonly brand: unique symbol }
+>()('WebsiteMissingError', {}) {}
 
-export class WebsiteNotInComparisonError extends Schema.TaggedError<WebsiteNotInComparisonError>()(
-  'WebsiteNotInComparisonError',
-  {},
-) {}
+export class WebsiteNotInComparisonError extends Schema.TaggedError<
+  WebsiteNotInComparisonError,
+  { readonly brand: unique symbol }
+>()('WebsiteNotInComparisonError', {}) {}
 
-class BackupFormatError extends Schema.TaggedError<BackupFormatError>()('BackupFormatError', {}) {}
+class BackupFormatError extends Schema.TaggedError<
+  BackupFormatError,
+  { readonly brand: unique symbol }
+>()('BackupFormatError', {}) {}
 
-export class BackupVersionError extends Schema.TaggedError<BackupVersionError>()(
+export class BackupVersionError extends Schema.TaggedError<
+  BackupVersionError,
+  { readonly brand: unique symbol }
+>()(
   'BackupVersionError',
+  // oxlint-disable-next-line effecttsgo/schema-number -- the version comes from the user's file, where JSON such as 1e999 parses to Infinity and must still report an unsupported version
   { version: Schema.Number },
 ) {}
 
-export class BackupDamagedError extends Schema.TaggedError<BackupDamagedError>()(
-  'BackupDamagedError',
-  {},
-) {}
+export class BackupDamagedError extends Schema.TaggedError<
+  BackupDamagedError,
+  { readonly brand: unique symbol }
+>()('BackupDamagedError', {}) {}
 
-export class LibraryChangedError extends Schema.TaggedError<LibraryChangedError>()(
-  'LibraryChangedError',
-  {},
-) {}
+export class LibraryChangedError extends Schema.TaggedError<
+  LibraryChangedError,
+  { readonly brand: unique symbol }
+>()('LibraryChangedError', {}) {}
 
 export const BackupParseError = Schema.Union([
   BackupFormatError,

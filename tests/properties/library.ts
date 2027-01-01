@@ -74,7 +74,7 @@ function recordsFor(library: LocalLibraryExport, ids: string[]) {
 // Record list positions in the trace so replay can use newly generated IDs.
 const visit = registerCustomAction('visit', async (document, window, index: number | 'new') => {
   const links = document.querySelectorAll<HTMLAnchorElement>('.home-library-list a')
-  const link = index === 'new' ? null : links[index]!
+  const link = index === 'new' ? null : links[index]
   const id = link?.pathname.split('/').at(-1)
   const before: LocalLibraryExport = JSON.parse(await exportFile(document))
   const others = before.collections.map((c) => c.id).filter((other) => other !== id)

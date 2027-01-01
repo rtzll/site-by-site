@@ -29,9 +29,9 @@ const Message = UiSchema.TaggedEnum({
   ReleasedPeek: {},
   WindowBlurred: {},
   PausedKeyboard: {},
-  StartedDrag: { x: Schema.Number },
-  MeasuredStage: { left: Schema.Number, width: Schema.Number, clientX: Schema.Number },
-  MovedDrag: { x: Schema.Number },
+  StartedDrag: { x: Schema.Finite },
+  MeasuredStage: { left: Schema.Finite, width: Schema.Finite, clientX: Schema.Finite },
+  MovedDrag: { x: Schema.Finite },
   EndedDrag: {},
   ResetDivider: {},
 })
@@ -49,7 +49,7 @@ export const TimeoutPairLoading = Command.make(
 )
 
 const CheckIframeFocus = Command.make('compare/CheckIframeFocus', { mode: 'switch' }, () =>
-  Effect.sleep('0 millis').pipe(
+  Effect.yieldNow.pipe(
     Effect.map(() =>
       typeof document !== 'undefined' && document.activeElement instanceof HTMLIFrameElement
         ? Message.PausedKeyboard()
@@ -74,12 +74,12 @@ export const CompareStage = Html.component({
     errorMessage: Schema.NullOr(Schema.String),
   }),
   model: Schema.Struct({
-    dividerPercent: Schema.Number,
-    savedDividerPercent: Schema.Number,
+    dividerPercent: Schema.Finite,
+    savedDividerPercent: Schema.Finite,
     peeking: Schema.Boolean,
     draggingDivider: Schema.Boolean,
-    stageLeft: Schema.Number,
-    stageWidth: Schema.Number,
+    stageLeft: Schema.Finite,
+    stageWidth: Schema.Finite,
     pairLoading: Schema.Boolean,
     leftLoaded: Schema.Boolean,
     rightLoaded: Schema.Boolean,

@@ -1,4 +1,4 @@
-import { Cause, Effect, Exit, Layer, Option, Tracer } from 'effect'
+import { Cause, Data, Effect, Exit, Layer, Option, Tracer } from 'effect'
 import { Router } from 'effect/ui'
 import { HtmlServer } from 'effect/ui/html'
 
@@ -51,6 +51,10 @@ export function workerTracerLayer(tracing: WorkerTracing) {
   )
 }
 
+class DocumentLoadError extends Data.TaggedError('DocumentLoadError')<{
+  readonly cause: unknown
+}> {}
+
 let cachedDocument: Promise<string> | undefined
 
 function getDocument(url: URL, assets: Fetcher) {
@@ -100,7 +104,10 @@ export function handleRequest(request: Request, assets: Fetcher) {
     }
 
     const status = notFound ? 404 : 200
-    const template = yield* Effect.tryPromise(() => getDocument(url, assets))
+    const template = yield* Effect.tryPromise({
+      try: () => getDocument(url, assets),
+      catch: (cause) => new DocumentLoadError({ cause }),
+    })
     const page = yield* HtmlServer.renderToHtml(App, appProps, { budget: 0 }).pipe(
       Effect.provide(
         Layer.mergeAll(Router.static({ routes: AppRoute, url: requestPath }), LibraryServer),

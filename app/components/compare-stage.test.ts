@@ -51,8 +51,8 @@ describe('CompareStage (HtmlScene)', () => {
       // Both iframes loading clears the stage loading overlay and interrupts TimeoutPairLoading.
       const iframes = s.all(Locator.tag('iframe'))
       expect(iframes).toHaveLength(2)
-      s.fire(Locator.attr('title', iframes[0]!.attrs!.title!), 'load', {})
-        .fire(Locator.attr('title', iframes[1]!.attrs!.title!), 'load', {})
+      s.fire(Locator.attr('title', iframes[0].attrs!.title), 'load', {})
+        .fire(Locator.attr('title', iframes[1].attrs!.title), 'load', {})
         .expect(stage)
         .toHaveAttribute('class', /^(?!.*is-loading)/)
 

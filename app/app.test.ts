@@ -213,7 +213,7 @@ describe('Site by Site Effect UI app', () => {
           })
           yield* TestHost.settle
 
-          const renameForm = play.root.all(Locator.tag('form'))[0]!
+          const [renameForm] = play.root.all(Locator.tag('form'))
           Locator.fire(renameForm, 'submit', {
             fields: { name: 'Favorite studios' },
             entries: [['name', 'Favorite studios']],
@@ -264,13 +264,13 @@ describe('Site by Site Effect UI app', () => {
 
         const downloaded = yield* TestFiles.downloads
         expect(downloaded).toHaveLength(1)
-        expect(downloaded[0]!.name).toMatch(/^site-by-site-\d{4}-\d{2}-\d{2}\.json$/)
-        const payload = JSON.parse(yield* Effect.promise(() => downloaded[0]!.text())) as {
+        expect(downloaded[0].name).toMatch(/^site-by-site-\d{4}-\d{2}-\d{2}\.json$/)
+        const payload = JSON.parse(yield* Effect.promise(() => downloaded[0].text())) as {
           format: string
           collections: { name: string }[]
         }
         expect(payload.format).toBe('site-by-site-library')
-        expect(payload.collections[0]!.name).toBe('Exportable')
+        expect(payload.collections[0].name).toBe('Exportable')
       }).pipe(Effect.scoped, Effect.provide(layers)),
     )
   })
@@ -322,10 +322,10 @@ describe('Site by Site Effect UI app', () => {
         yield* play.click(HtmlLocator.role('button', { name: 'Left' }))
         yield* waitUntil(() => play.root.all(Locator.text('Choice saved')).length > 0)
 
-        const collections = yield* library.listCollections()
+        const collections = yield* library.listCollections
         expect(collections).toHaveLength(1)
-        const collectionId = collections[0]!.id
-        expect(collections[0]!.comparisonCount).toBe(1)
+        const collectionId = collections[0].id
+        expect(collections[0].comparisonCount).toBe(1)
 
         yield* router.navigate(collectionHref(collectionId))
         yield* waitUntil(() => play.root.all(Locator.text('Untitled collection')).length > 0)
@@ -343,8 +343,8 @@ describe('Site by Site Effect UI app', () => {
           'untitled-collection-ranking.md',
           'untitled-collection-ranking.csv',
         ])
-        expect(yield* Effect.promise(() => downloads[0]!.text())).toContain('# Untitled collection')
-        expect(yield* Effect.promise(() => downloads[1]!.text())).toContain(
+        expect(yield* Effect.promise(() => downloads[0].text())).toContain('# Untitled collection')
+        expect(yield* Effect.promise(() => downloads[1].text())).toContain(
           'rank,domain,url,score,comparisons,wins,losses,skips,status',
         )
 
@@ -354,7 +354,7 @@ describe('Site by Site Effect UI app', () => {
         yield* waitUntil(() => play.root.all(deleteButton).length > 0)
         yield* play.click(deleteButton)
         yield* waitUntil(() => router.location().url === '/')
-        expect(yield* library.listCollections()).toEqual([])
+        expect(yield* library.listCollections).toEqual([])
       }).pipe(Effect.scoped, Effect.provide(layers)),
     )
   })

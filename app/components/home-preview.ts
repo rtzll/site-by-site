@@ -7,9 +7,9 @@ import { clampPercent } from './shared.ts'
 const FeedbackSide = Schema.Literals(['left', 'right'])
 
 const Message = UiSchema.TaggedEnum({
-  StartedDrag: { x: Schema.Number },
-  MeasuredPreview: { left: Schema.Number, width: Schema.Number, clientX: Schema.Number },
-  MovedDrag: { x: Schema.Number },
+  StartedDrag: { x: Schema.Finite },
+  MeasuredPreview: { left: Schema.Finite, width: Schema.Finite, clientX: Schema.Finite },
+  MovedDrag: { x: Schema.Finite },
   EndedDrag: {},
   ResetDivider: {},
   PressedChoice: { choice: FeedbackSide },
@@ -42,10 +42,10 @@ function isInteractiveTargetFocused(): boolean {
 export const HomePreview = Html.component({
   name: 'HomePreview',
   model: Schema.Struct({
-    dividerPercent: Schema.Number,
+    dividerPercent: Schema.Finite,
     dragging: Schema.Boolean,
-    previewLeft: Schema.Number,
-    previewWidth: Schema.Number,
+    previewLeft: Schema.Finite,
+    previewWidth: Schema.Finite,
     feedbackChoice: Schema.NullOr(FeedbackSide),
     swapped: Schema.Boolean,
     swapAcknowledged: Schema.Boolean,

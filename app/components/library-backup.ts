@@ -27,7 +27,7 @@ const Message = UiSchema.TaggedEnum({
   FailedBackupFile: { message: Schema.String },
   ClickedCancel: {},
   ClickedRestore: {},
-  RestoredLibrary: { collectionCount: Schema.Number, websiteCount: Schema.Number },
+  RestoredLibrary: { collectionCount: Schema.Finite, websiteCount: Schema.Finite },
   FailedRestore: { message: Schema.String, stale: Schema.Boolean },
 })
 
@@ -43,10 +43,9 @@ const ReadBackupFile = Command.make(
     return HtmlFiles.readAsText(file).pipe(
       Effect.mapError(() => 'That backup could not be read.'),
       Effect.flatMap((text) =>
-        Effect.try({
-          try: () => JSON.parse(text) as unknown,
-          catch: () => 'That backup could not be read.',
-        }),
+        Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))(text).pipe(
+          Effect.mapError(() => 'That backup could not be read.'),
+        ),
       ),
       Effect.flatMap((parsed) =>
         parseLocalLibraryExport(parsed).pipe(Effect.mapError((error) => formatLibraryError(error))),

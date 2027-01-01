@@ -1,4 +1,5 @@
-import { Clock, Context, Effect, Layer, Queue, Schema, Stream } from 'effect'
+import { Clock, Context, DateTime, Effect, Layer, Queue, Random, Schema, Stream } from 'effect'
+import { uuidV4Unsafe } from 'effect/crypto/SecureRandom'
 import { Command, Query } from 'effect/ui'
 import { HtmlFiles } from 'effect/ui/html'
 
@@ -34,11 +35,11 @@ export class LibrarySync extends Context.Service<
 
   static readonly browser = Layer.effect(
     LibrarySync,
-    Effect.sync(() => {
+    Effect.gen(function* () {
       const tabId =
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random()}`
+          ? uuidV4Unsafe()
+          : `${yield* Clock.currentTimeMillis}-${yield* Random.next}`
 
       const notify = Effect.sync(() => {
         if (typeof BroadcastChannel === 'undefined') {
@@ -104,7 +105,7 @@ export class CollectionsQuery extends Query.Service<CollectionsQuery>()('library
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const library = yield* LocalLibrary
-      return () => library.listCollections()
+      return () => library.listCollections
     }),
   )
 }
@@ -223,7 +224,7 @@ export class OpenDemoCollection extends Command.Service<OpenDemoCollection>()(
       const sync = yield* LibrarySync
       return () =>
         Effect.gen(function* () {
-          const collections = yield* library.listCollections()
+          const collections = yield* library.listCollections
           const existing = collections.find((saved) => saved.sourceType === 'demo')
           const demo =
             existing ??
@@ -252,12 +253,13 @@ export class ExportBackup extends Command.Service<ExportBackup>()('library/Expor
       const clock = yield* Clock.Clock
       return () =>
         Effect.gen(function* () {
-          const backup = yield* library.exportData()
+          const backup = yield* library.exportData
           const timestamp = yield* clock.currentTimeMillis
-          const filename = `site-by-site-${new Date(timestamp).toISOString().slice(0, 10)}.json`
-          yield* HtmlFiles.download(
-            new File([JSON.stringify(backup, null, 2)], filename, { type: 'application/json' }),
-          )
+          const filename = `site-by-site-${DateTime.formatIso(DateTime.makeUnsafe(timestamp)).slice(0, 10)}.json`
+          const json = yield* Schema.encodeEffect(
+            Schema.fromJsonString(Schema.Unknown, { space: 2 }),
+          )(backup).pipe(Effect.orDie)
+          yield* HtmlFiles.download(new File([json], filename, { type: 'application/json' }))
         })
     }),
   )
@@ -352,7 +354,7 @@ export class DeleteCollection extends Command.Service<DeleteCollection>()(
           if (deleted) {
             yield* sync.notify
           }
-          return yield* library.listCollections()
+          return yield* library.listCollections
         })
     }),
   )

@@ -41,7 +41,7 @@ export interface LocalLibraryApi {
     name: string,
   ) => Effect.Effect<CollectionSummary | null, LibraryError>
   readonly deleteCollection: (collectionId: string) => Effect.Effect<boolean, LibraryError>
-  readonly listCollections: () => Effect.Effect<readonly CollectionSummary[], LibraryError>
+  readonly listCollections: Effect.Effect<readonly CollectionSummary[], LibraryError>
   readonly getCollection: (
     collectionId: string,
   ) => Effect.Effect<CollectionSummary | null, LibraryError>
@@ -71,7 +71,7 @@ export interface LocalLibraryApi {
   readonly getRanking: (
     collectionId: string,
   ) => Effect.Effect<readonly WebsiteRecord[], LibraryError>
-  readonly exportData: () => Effect.Effect<LocalLibraryExport, LibraryError>
+  readonly exportData: Effect.Effect<LocalLibraryExport, LibraryError>
   readonly restoreData: (
     value: unknown,
     expected: LibraryRevision,
@@ -290,14 +290,13 @@ export function makeLocalLibrary(
         return `Untitled collection ${index}`
       })
 
-    const getCollection = (collectionId: string) =>
-      Effect.gen(function* () {
-        const database = yield* getDatabase
-        const record = yield* tryStorage('getCollection', () =>
-          database.get('collections', collectionId),
-        )
-        return record ? yield* summarize(database, record) : null
-      }).pipe(Effect.withSpan('library.getCollection'))
+    const getCollection = Effect.fn('library.getCollection')(function* (collectionId: string) {
+      const database = yield* getDatabase
+      const record = yield* tryStorage('getCollection', () =>
+        database.get('collections', collectionId),
+      )
+      return record ? yield* summarize(database, record) : null
+    })
 
     const getNextPair = (
       collectionId: string,
@@ -368,583 +367,570 @@ export function makeLocalLibrary(
       }).pipe(Effect.withSpan('library.getNextPair'))
 
     const api: LocalLibraryApi = {
-      createCollection: (input) =>
-        Effect.gen(function* () {
-          const database = yield* getDatabase
-          const id = createId()
-          const timestamp = yield* nowMillis()
-          const name = yield* resolveCollectionName(database, input.name)
-          const uniqueWebsites = uniqueByUrl(input.websites)
-          const collection: CollectionRecord = {
-            id,
+      createCollection: Effect.fn('library.createCollection')(function* (input) {
+        const database = yield* getDatabase
+        const id = createId()
+        const timestamp = yield* nowMillis()
+        const name = yield* resolveCollectionName(database, input.name)
+        const uniqueWebsites = uniqueByUrl(input.websites)
+        const collection: CollectionRecord = {
+          id,
+          revision: createId(),
+          name,
+          sourceType: input.sourceType,
+          currentPair: null,
+          lastComparisonAction: null,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        }
+        yield* tryStorage('createCollection', async () => {
+          const records = uniqueWebsites.map((website) =>
+            newWebsite(id, website, timestamp, createId),
+          )
+          const transaction = database.transaction(['collections', 'websites'], 'readwrite')
+          await transaction.objectStore('collections').add(collection)
+          const websiteStore = transaction.objectStore('websites')
+          await Promise.all(records.map((record) => websiteStore.add(record)))
+          await transaction.done
+        })
+        return yield* summarize(database, collection)
+      }),
+
+      addWebsites: Effect.fn('library.addWebsites')(function* (collectionId, websites) {
+        const database = yield* getDatabase
+        const timestamp = yield* nowMillis()
+        const found = yield* tryStorage('addWebsites', async () => {
+          const transaction = database.transaction(['collections', 'websites'], 'readwrite')
+          const collection = await transaction.objectStore('collections').get(collectionId)
+          if (!collection) {
+            return false
+          }
+
+          const websiteStore = transaction.objectStore('websites')
+          const urlIndex = websiteStore.index('by-collection-url')
+          const candidates = uniqueByUrl(websites)
+          const existingKeys = await Promise.all(
+            candidates.map((website) => urlIndex.getKey([collectionId, website.normalizedUrl])),
+          )
+          const missing = candidates.filter((_website, index) => !existingKeys[index])
+          const revision = createId()
+          const records = missing.map((website) =>
+            newWebsite(collectionId, website, timestamp, createId),
+          )
+          await Promise.all(records.map((record) => websiteStore.add(record)))
+          await transaction
+            .objectStore('collections')
+            .put({ ...collection, updatedAt: timestamp, revision })
+          await transaction.done
+          return true
+        })
+        return found ? yield* getCollection(collectionId) : null
+      }),
+
+      renameCollection: Effect.fn('library.renameCollection')(function* (collectionId, name) {
+        const database = yield* getDatabase
+        const timestamp = yield* nowMillis()
+        const trimmedName = name.trim().slice(0, 80)
+        if (!trimmedName) {
+          return yield* getCollection(collectionId)
+        }
+        const updated = yield* tryStorage('renameCollection', async () => {
+          const transaction = database.transaction('collections', 'readwrite')
+          const collection = await transaction.store.get(collectionId)
+          if (!collection) {
+            await transaction.done
+            return null
+          }
+          const next: CollectionRecord = {
+            ...collection,
+            name: trimmedName,
             revision: createId(),
-            name,
-            sourceType: input.sourceType,
-            currentPair: null,
-            lastComparisonAction: null,
-            createdAt: timestamp,
             updatedAt: timestamp,
           }
-          yield* tryStorage('createCollection', async () => {
-            const records = uniqueWebsites.map((website) =>
-              newWebsite(id, website, timestamp, createId),
-            )
-            const transaction = database.transaction(['collections', 'websites'], 'readwrite')
-            await transaction.objectStore('collections').add(collection)
-            const websiteStore = transaction.objectStore('websites')
-            await Promise.all(records.map((record) => websiteStore.add(record)))
+          await transaction.store.put(next)
+          await transaction.done
+          return next
+        })
+        return updated ? yield* summarize(database, updated) : null
+      }),
+
+      deleteCollection: Effect.fn('library.deleteCollection')(function* (collectionId) {
+        const database = yield* getDatabase
+        return yield* tryStorage('deleteCollection', async () => {
+          const transaction = database.transaction(
+            ['collections', 'websites', 'comparisons'],
+            'readwrite',
+          )
+          const collectionStore = transaction.objectStore('collections')
+          const existing = await collectionStore.get(collectionId)
+          if (!existing) {
             await transaction.done
-          })
-          return yield* summarize(database, collection)
-        }).pipe(Effect.withSpan('library.createCollection')),
-
-      addWebsites: (collectionId, websites) =>
-        Effect.gen(function* () {
-          const database = yield* getDatabase
-          const timestamp = yield* nowMillis()
-          const found = yield* tryStorage('addWebsites', async () => {
-            const transaction = database.transaction(['collections', 'websites'], 'readwrite')
-            const collection = await transaction.objectStore('collections').get(collectionId)
-            if (!collection) {
-              return false
-            }
-
-            const websiteStore = transaction.objectStore('websites')
-            const urlIndex = websiteStore.index('by-collection-url')
-            const candidates = uniqueByUrl(websites)
-            const existingKeys = await Promise.all(
-              candidates.map((website) => urlIndex.getKey([collectionId, website.normalizedUrl])),
-            )
-            const missing = candidates.filter((_website, index) => !existingKeys[index])
-            const revision = createId()
-            const records = missing.map((website) =>
-              newWebsite(collectionId, website, timestamp, createId),
-            )
-            await Promise.all(records.map((record) => websiteStore.add(record)))
-            await transaction
-              .objectStore('collections')
-              .put({ ...collection, updatedAt: timestamp, revision })
-            await transaction.done
-            return true
-          })
-          return found ? yield* getCollection(collectionId) : null
-        }).pipe(Effect.withSpan('library.addWebsites')),
-
-      renameCollection: (collectionId, name) =>
-        Effect.gen(function* () {
-          const database = yield* getDatabase
-          const timestamp = yield* nowMillis()
-          const trimmedName = name.trim().slice(0, 80)
-          if (!trimmedName) {
-            return yield* getCollection(collectionId)
+            return false
           }
-          const updated = yield* tryStorage('renameCollection', async () => {
-            const transaction = database.transaction('collections', 'readwrite')
-            const collection = await transaction.store.get(collectionId)
-            if (!collection) {
-              await transaction.done
-              return null
-            }
-            const next: CollectionRecord = {
-              ...collection,
-              name: trimmedName,
-              revision: createId(),
-              updatedAt: timestamp,
-            }
-            await transaction.store.put(next)
-            await transaction.done
-            return next
-          })
-          return updated ? yield* summarize(database, updated) : null
-        }).pipe(Effect.withSpan('library.renameCollection')),
 
-      deleteCollection: (collectionId) =>
-        Effect.gen(function* () {
-          const database = yield* getDatabase
-          return yield* tryStorage('deleteCollection', async () => {
-            const transaction = database.transaction(
-              ['collections', 'websites', 'comparisons'],
-              'readwrite',
-            )
-            const collectionStore = transaction.objectStore('collections')
-            const existing = await collectionStore.get(collectionId)
-            if (!existing) {
-              await transaction.done
-              return false
-            }
+          const websiteStore = transaction.objectStore('websites')
+          const comparisonStore = transaction.objectStore('comparisons')
+          const [websiteKeys, comparisonKeys] = await Promise.all([
+            websiteStore.index('by-collection').getAllKeys(collectionId),
+            comparisonStore.index('by-collection').getAllKeys(collectionId),
+          ])
 
-            const websiteStore = transaction.objectStore('websites')
-            const comparisonStore = transaction.objectStore('comparisons')
-            const [websiteKeys, comparisonKeys] = await Promise.all([
-              websiteStore.index('by-collection').getAllKeys(collectionId),
-              comparisonStore.index('by-collection').getAllKeys(collectionId),
-            ])
+          await Promise.all([
+            collectionStore.delete(collectionId),
+            ...websiteKeys.map((key) => websiteStore.delete(key)),
+            ...comparisonKeys.map((key) => comparisonStore.delete(key)),
+          ])
+          await transaction.done
+          return true
+        })
+      }),
 
-            await Promise.all([
-              collectionStore.delete(collectionId),
-              ...websiteKeys.map((key) => websiteStore.delete(key)),
-              ...comparisonKeys.map((key) => comparisonStore.delete(key)),
-            ])
-            await transaction.done
-            return true
-          })
-        }).pipe(Effect.withSpan('library.deleteCollection')),
-
-      listCollections: () =>
-        Effect.gen(function* () {
-          const database = yield* getDatabase
-          const collections = yield* tryStorage('listCollections', () =>
-            database.getAll('collections'),
-          )
-          const sorted = collections.toSorted((left, right) => right.updatedAt - left.updatedAt)
-          return yield* Effect.all(
-            sorted.map((collection) => summarize(database, collection)),
-            { concurrency: 'unbounded' },
-          )
-        }).pipe(Effect.withSpan('library.listCollections')),
+      listCollections: Effect.gen(function* () {
+        const database = yield* getDatabase
+        const collections = yield* tryStorage('listCollections', () =>
+          database.getAll('collections'),
+        )
+        const sorted = collections.toSorted((left, right) => right.updatedAt - left.updatedAt)
+        return yield* Effect.forEach(sorted, (collection) => summarize(database, collection), {
+          concurrency: 'unbounded',
+        })
+      }).pipe(Effect.withSpan('library.listCollections')),
 
       getCollection,
 
       getNextPair,
 
-      recordChoice: (input) =>
-        Effect.gen(function* () {
-          const database = yield* getDatabase
-          const timestamp = yield* nowMillis()
-          const outcome = yield* tryStorage('recordChoice', async () => {
-            const transaction = database.transaction(
-              ['collections', 'websites', 'comparisons'],
-              'readwrite',
+      recordChoice: Effect.fn('library.recordChoice')(function* (input) {
+        const database = yield* getDatabase
+        const timestamp = yield* nowMillis()
+        const outcome = yield* tryStorage('recordChoice', async () => {
+          const transaction = database.transaction(
+            ['collections', 'websites', 'comparisons'],
+            'readwrite',
+          )
+          const collectionStore = transaction.objectStore('collections')
+          const websiteStore = transaction.objectStore('websites')
+          const collection = await collectionStore.get(input.collectionId)
+          if (!collection?.currentPair || collection.currentPair.id !== input.pairId) {
+            return 'stale' as const
+          }
+
+          const [left, right] = await Promise.all([
+            websiteStore.get(collection.currentPair.leftWebsiteId),
+            websiteStore.get(collection.currentPair.rightWebsiteId),
+          ])
+          if (!left || !right) {
+            return 'missing-website' as const
+          }
+
+          const pair = { ...collection.currentPair }
+          const websiteSnapshots: readonly [WebsiteRecord, WebsiteRecord] = [
+            { ...left },
+            { ...right },
+          ]
+
+          let nextLeft: WebsiteRecord
+          let nextRight: WebsiteRecord
+          let winnerWebsiteId: string | null = null
+
+          if (input.choice === 'skip') {
+            nextLeft = {
+              ...left,
+              skips: left.skips + 1,
+              comparisons: left.comparisons + 1,
+              updatedAt: timestamp,
+            }
+            nextRight = {
+              ...right,
+              skips: right.skips + 1,
+              comparisons: right.comparisons + 1,
+              updatedAt: timestamp,
+            }
+          } else {
+            const leftWon = input.choice === 'left'
+            const winner = leftWon ? left : right
+            const loser = leftWon ? right : left
+            const ratings = updateElo(
+              winner.rating,
+              loser.rating,
+              winner.comparisons,
+              loser.comparisons,
             )
-            const collectionStore = transaction.objectStore('collections')
-            const websiteStore = transaction.objectStore('websites')
-            const collection = await collectionStore.get(input.collectionId)
-            if (!collection?.currentPair || collection.currentPair.id !== input.pairId) {
-              return 'stale' as const
+            const updatedWinner: WebsiteRecord = {
+              ...winner,
+              rating: ratings.winner,
+              wins: winner.wins + 1,
+              comparisons: winner.comparisons + 1,
+              updatedAt: timestamp,
             }
-
-            const [left, right] = await Promise.all([
-              websiteStore.get(collection.currentPair.leftWebsiteId),
-              websiteStore.get(collection.currentPair.rightWebsiteId),
-            ])
-            if (!left || !right) {
-              return 'missing-website' as const
+            const updatedLoser: WebsiteRecord = {
+              ...loser,
+              rating: ratings.loser,
+              losses: loser.losses + 1,
+              comparisons: loser.comparisons + 1,
+              updatedAt: timestamp,
             }
-
-            const pair = { ...collection.currentPair }
-            const websiteSnapshots: readonly [WebsiteRecord, WebsiteRecord] = [
-              { ...left },
-              { ...right },
-            ]
-
-            let nextLeft: WebsiteRecord
-            let nextRight: WebsiteRecord
-            let winnerWebsiteId: string | null = null
-
-            if (input.choice === 'skip') {
-              nextLeft = {
-                ...left,
-                skips: left.skips + 1,
-                comparisons: left.comparisons + 1,
-                updatedAt: timestamp,
-              }
-              nextRight = {
-                ...right,
-                skips: right.skips + 1,
-                comparisons: right.comparisons + 1,
-                updatedAt: timestamp,
-              }
-            } else {
-              const leftWon = input.choice === 'left'
-              const winner = leftWon ? left : right
-              const loser = leftWon ? right : left
-              const ratings = updateElo(
-                winner.rating,
-                loser.rating,
-                winner.comparisons,
-                loser.comparisons,
-              )
-              const updatedWinner: WebsiteRecord = {
-                ...winner,
-                rating: ratings.winner,
-                wins: winner.wins + 1,
-                comparisons: winner.comparisons + 1,
-                updatedAt: timestamp,
-              }
-              const updatedLoser: WebsiteRecord = {
-                ...loser,
-                rating: ratings.loser,
-                losses: loser.losses + 1,
-                comparisons: loser.comparisons + 1,
-                updatedAt: timestamp,
-              }
-              nextLeft = leftWon ? updatedWinner : updatedLoser
-              nextRight = leftWon ? updatedLoser : updatedWinner
-              winnerWebsiteId = winner.id
-            }
-
-            const comparisonId = createId()
-            await Promise.all([
-              websiteStore.put(nextLeft),
-              websiteStore.put(nextRight),
-              transaction.objectStore('comparisons').add({
-                id: comparisonId,
-                collectionId: collection.id,
-                pairKey: pairKey(left.id, right.id),
-                leftWebsiteId: left.id,
-                rightWebsiteId: right.id,
-                choice: input.choice,
-                winnerWebsiteId,
-                createdAt: timestamp,
-              }),
-              collectionStore.put({
-                ...collection,
-                revision: comparisonId,
-                currentPair: null,
-                lastComparisonAction: {
-                  kind: 'choice',
-                  pair,
-                  comparisonId,
-                  websites: websiteSnapshots,
-                },
-                updatedAt: timestamp,
-              }),
-            ])
-            await transaction.done
-            return 'ok' as const
-          })
-
-          if (outcome === 'stale') {
-            return yield* Effect.fail(new ComparisonStaleError())
+            nextLeft = leftWon ? updatedWinner : updatedLoser
+            nextRight = leftWon ? updatedLoser : updatedWinner
+            winnerWebsiteId = winner.id
           }
-          if (outcome === 'missing-website') {
-            return yield* Effect.fail(new WebsiteMissingError())
+
+          const comparisonId = createId()
+          await Promise.all([
+            websiteStore.put(nextLeft),
+            websiteStore.put(nextRight),
+            transaction.objectStore('comparisons').add({
+              id: comparisonId,
+              collectionId: collection.id,
+              pairKey: pairKey(left.id, right.id),
+              leftWebsiteId: left.id,
+              rightWebsiteId: right.id,
+              choice: input.choice,
+              winnerWebsiteId,
+              createdAt: timestamp,
+            }),
+            collectionStore.put({
+              ...collection,
+              revision: comparisonId,
+              currentPair: null,
+              lastComparisonAction: {
+                kind: 'choice',
+                pair,
+                comparisonId,
+                websites: websiteSnapshots,
+              },
+              updatedAt: timestamp,
+            }),
+          ])
+          await transaction.done
+          return 'ok' as const
+        })
+
+        if (outcome === 'stale') {
+          return yield* new ComparisonStaleError()
+        }
+        if (outcome === 'missing-website') {
+          return yield* new WebsiteMissingError()
+        }
+      }),
+
+      markSiteUnavailable: Effect.fn('library.markSiteUnavailable')(function* (input) {
+        const database = yield* getDatabase
+        const timestamp = yield* nowMillis()
+        const outcome = yield* tryStorage('markSiteUnavailable', async () => {
+          const transaction = database.transaction(['collections', 'websites'], 'readwrite')
+          const collectionStore = transaction.objectStore('collections')
+          const websiteStore = transaction.objectStore('websites')
+          const [collection, website] = await Promise.all([
+            collectionStore.get(input.collectionId),
+            websiteStore.get(input.websiteId),
+          ])
+          if (!collection || !website || website.collectionId !== collection.id) {
+            return 'not-found' as const
           }
-        }).pipe(Effect.withSpan('library.recordChoice')),
+          if (collection.currentPair?.id !== input.pairId) {
+            return 'stale' as const
+          }
+          if (
+            ![collection.currentPair.leftWebsiteId, collection.currentPair.rightWebsiteId].includes(
+              website.id,
+            )
+          ) {
+            return 'not-in-comparison' as const
+          }
 
-      markSiteUnavailable: (input) =>
-        Effect.gen(function* () {
-          const database = yield* getDatabase
-          const timestamp = yield* nowMillis()
-          const outcome = yield* tryStorage('markSiteUnavailable', async () => {
-            const transaction = database.transaction(['collections', 'websites'], 'readwrite')
-            const collectionStore = transaction.objectStore('collections')
-            const websiteStore = transaction.objectStore('websites')
-            const [collection, website] = await Promise.all([
-              collectionStore.get(input.collectionId),
-              websiteStore.get(input.websiteId),
-            ])
-            if (!collection || !website || website.collectionId !== collection.id) {
-              return 'not-found' as const
-            }
-            if (collection.currentPair?.id !== input.pairId) {
-              return 'stale' as const
-            }
-            if (
-              ![
-                collection.currentPair.leftWebsiteId,
-                collection.currentPair.rightWebsiteId,
-              ].includes(website.id)
-            ) {
-              return 'not-in-comparison' as const
-            }
+          const pair = { ...collection.currentPair }
+          const websiteSnapshot = { ...website }
+          const actionId = createId()
+          await Promise.all([
+            websiteStore.put({
+              ...website,
+              status: 'unavailable',
+              updatedAt: timestamp,
+            }),
+            collectionStore.put({
+              ...collection,
+              revision: actionId,
+              currentPair: null,
+              lastComparisonAction: {
+                kind: 'unavailable',
+                actionId,
+                pair,
+                websites: [websiteSnapshot],
+              },
+              updatedAt: timestamp,
+            }),
+          ])
+          await transaction.done
+          return 'ok' as const
+        })
 
-            const pair = { ...collection.currentPair }
-            const websiteSnapshot = { ...website }
-            const actionId = createId()
-            await Promise.all([
-              websiteStore.put({
-                ...website,
-                status: 'unavailable',
-                updatedAt: timestamp,
-              }),
-              collectionStore.put({
-                ...collection,
-                revision: actionId,
-                currentPair: null,
-                lastComparisonAction: {
-                  kind: 'unavailable',
-                  actionId,
-                  pair,
-                  websites: [websiteSnapshot],
-                },
-                updatedAt: timestamp,
-              }),
-            ])
+        if (outcome === 'not-found') {
+          return null
+        }
+        if (outcome === 'stale') {
+          return yield* new ComparisonStaleError()
+        }
+        if (outcome === 'not-in-comparison') {
+          return yield* new WebsiteNotInComparisonError()
+        }
+        return yield* getNextPair(input.collectionId)
+      }),
+
+      restoreSite: Effect.fn('library.restoreSite')(function* (input) {
+        const database = yield* getDatabase
+        const timestamp = yield* nowMillis()
+        const updated = yield* tryStorage('restoreSite', async () => {
+          const transaction = database.transaction(['collections', 'websites'], 'readwrite')
+          const collectionStore = transaction.objectStore('collections')
+          const websiteStore = transaction.objectStore('websites')
+          const [collection, website] = await Promise.all([
+            collectionStore.get(input.collectionId),
+            websiteStore.get(input.websiteId),
+          ])
+          if (
+            !collection ||
+            website?.collectionId !== collection.id ||
+            website.status !== 'unavailable'
+          ) {
             await transaction.done
-            return 'ok' as const
-          })
+            return collection ?? null
+          }
 
-          if (outcome === 'not-found') {
+          const clearsUndo =
+            collection.lastComparisonAction?.kind === 'unavailable' &&
+            collection.lastComparisonAction.websites.some((snapshot) => snapshot.id === website.id)
+          const nextCollection: CollectionRecord = {
+            ...collection,
+            revision: createId(),
+            lastComparisonAction: clearsUndo ? null : (collection.lastComparisonAction ?? null),
+            updatedAt: timestamp,
+          }
+          await Promise.all([
+            websiteStore.put({
+              ...website,
+              status: 'ready',
+              updatedAt: timestamp,
+            }),
+            collectionStore.put(nextCollection),
+          ])
+          await transaction.done
+          return nextCollection
+        })
+        return updated ? yield* summarize(database, updated) : null
+      }),
+
+      removeSite: Effect.fn('library.removeSite')(function* (input) {
+        const database = yield* getDatabase
+        const timestamp = yield* nowMillis()
+        const updated = yield* tryStorage('removeSite', async () => {
+          const transaction = database.transaction(
+            ['collections', 'websites', 'comparisons'],
+            'readwrite',
+          )
+          const collectionStore = transaction.objectStore('collections')
+          const websiteStore = transaction.objectStore('websites')
+          const comparisonStore = transaction.objectStore('comparisons')
+          const [collection, website] = await Promise.all([
+            collectionStore.get(input.collectionId),
+            websiteStore.get(input.websiteId),
+          ])
+          // A restore in another tab may have committed since Remove was clicked.
+          if (
+            !collection ||
+            website?.collectionId !== collection.id ||
+            website.status !== 'unavailable'
+          ) {
+            await transaction.done
+            return collection ?? null
+          }
+
+          const [allWebsites, allComparisons] = await Promise.all([
+            websiteStore.index('by-collection').getAll(collection.id),
+            comparisonStore.index('by-collection').getAll(collection.id),
+          ])
+          const remainingWebsites = allWebsites.filter((candidate) => candidate.id !== website.id)
+          const removedComparisons = allComparisons.filter(
+            (comparison) =>
+              comparison.leftWebsiteId === website.id || comparison.rightWebsiteId === website.id,
+          )
+          const keptComparisons = allComparisons.filter(
+            (comparison) =>
+              comparison.leftWebsiteId !== website.id && comparison.rightWebsiteId !== website.id,
+          )
+
+          const currentPairReferencesSite =
+            collection.currentPair?.leftWebsiteId === website.id ||
+            collection.currentPair?.rightWebsiteId === website.id
+          const nextCollection: CollectionRecord = {
+            ...collection,
+            revision: createId(),
+            currentPair: currentPairReferencesSite ? null : collection.currentPair,
+            lastComparisonAction: null,
+            updatedAt: timestamp,
+          }
+
+          const operations: Promise<unknown>[] = [
+            websiteStore.delete(website.id),
+            ...removedComparisons.map((comparison) => comparisonStore.delete(comparison.id)),
+            collectionStore.put(nextCollection),
+          ]
+
+          if (removedComparisons.length > 0) {
+            const recomputed = recomputeWebsiteRatings(
+              remainingWebsites,
+              keptComparisons,
+              timestamp,
+            )
+            operations.push(...recomputed.map((record) => websiteStore.put(record)))
+          }
+
+          await Promise.all(operations)
+          await transaction.done
+          return nextCollection
+        })
+        return updated ? yield* summarize(database, updated) : null
+      }),
+
+      undoLastAction: Effect.fn('library.undoLastAction')(function* (collectionId, actionId) {
+        const database = yield* getDatabase
+        const timestamp = yield* nowMillis()
+        const outcome = yield* tryStorage('undoLastAction', async () => {
+          const transaction = database.transaction(
+            ['collections', 'websites', 'comparisons'],
+            'readwrite',
+          )
+          const collectionStore = transaction.objectStore('collections')
+          const websiteStore = transaction.objectStore('websites')
+          const comparisonStore = transaction.objectStore('comparisons')
+          const collection = await collectionStore.get(collectionId)
+          const action = collection?.lastComparisonAction
+          if (!collection || !action || undoActionId(action) !== actionId) {
+            await transaction.done
+            return 'stale' as const
+          }
+
+          const revision = createId()
+          await Promise.all(action.websites.map((website) => websiteStore.put(website)))
+          if (action.kind === 'choice') {
+            await comparisonStore.delete(action.comparisonId)
+          }
+
+          await collectionStore.put({
+            ...collection,
+            revision,
+            currentPair: action.pair,
+            lastComparisonAction: null,
+            updatedAt: timestamp,
+          })
+          const pair = await hydratePair(action.pair, websiteStore)
+          await transaction.done
+          return pair
+        })
+        if (outcome === 'stale') {
+          return yield* new ComparisonStaleError()
+        }
+        return outcome
+      }),
+
+      getRanking: Effect.fn('library.getRanking')(function* (collectionId) {
+        const database = yield* getDatabase
+        const websites = yield* tryStorage('getRanking', () =>
+          database.getAllFromIndex('websites', 'by-collection', collectionId),
+        )
+        return websites.toSorted((left, right) => {
+          if (left.status !== right.status) {
+            return left.status === 'ready' ? -1 : 1
+          }
+          return (
+            right.rating - left.rating ||
+            right.wins - left.wins ||
+            right.comparisons - left.comparisons ||
+            left.domain.localeCompare(right.domain)
+          )
+        })
+      }),
+
+      exportData: Effect.gen(function* () {
+        const database = yield* getDatabase
+        const timestamp = yield* nowMillis()
+        return yield* tryStorage('exportData', async () => {
+          const transaction = database.transaction(['collections', 'websites', 'comparisons'])
+          const [collections, websites, comparisons] = await Promise.all([
+            transaction.objectStore('collections').getAll(),
+            transaction.objectStore('websites').getAll(),
+            transaction.objectStore('comparisons').getAll(),
+          ])
+          await transaction.done
+          return {
+            format: 'site-by-site-library' as const,
+            version: 1 as const,
+            exportedAt: new Date(timestamp).toISOString(),
+            collections: collections.map(exportCollection),
+            websites,
+            comparisons,
+          }
+        })
+      }).pipe(Effect.withSpan('library.exportData')),
+
+      restoreData: Effect.fn('library.restoreData')(function* (value, expected) {
+        const backup = yield* parseLocalLibraryExport(value)
+        const database = yield* getDatabase
+        const result = yield* tryStorage('restoreData', async () => {
+          const transaction = database.transaction(
+            ['collections', 'websites', 'comparisons'],
+            'readwrite',
+          )
+          const collectionStore = transaction.objectStore('collections')
+          const websiteStore = transaction.objectStore('websites')
+          const comparisonStore = transaction.objectStore('comparisons')
+          // Check the library shown at file selection inside the replacement transaction.
+          if (!matchesRevision(await collectionStore.getAll(), expected)) {
+            await transaction.done
             return null
           }
-          if (outcome === 'stale') {
-            return yield* Effect.fail(new ComparisonStaleError())
-          }
-          if (outcome === 'not-in-comparison') {
-            return yield* Effect.fail(new WebsiteNotInComparisonError())
-          }
-          return yield* getNextPair(input.collectionId)
-        }).pipe(Effect.withSpan('library.markSiteUnavailable')),
-
-      restoreSite: (input) =>
-        Effect.gen(function* () {
-          const database = yield* getDatabase
-          const timestamp = yield* nowMillis()
-          const updated = yield* tryStorage('restoreSite', async () => {
-            const transaction = database.transaction(['collections', 'websites'], 'readwrite')
-            const collectionStore = transaction.objectStore('collections')
-            const websiteStore = transaction.objectStore('websites')
-            const [collection, website] = await Promise.all([
-              collectionStore.get(input.collectionId),
-              websiteStore.get(input.websiteId),
-            ])
-            if (
-              !collection ||
-              website?.collectionId !== collection.id ||
-              website.status !== 'unavailable'
-            ) {
-              await transaction.done
-              return collection ?? null
-            }
-
-            const clearsUndo =
-              collection.lastComparisonAction?.kind === 'unavailable' &&
-              collection.lastComparisonAction.websites.some(
-                (snapshot) => snapshot.id === website.id,
-              )
-            const nextCollection: CollectionRecord = {
+          // A synchronous exception does not cancel already queued IndexedDB requests.
+          // Finish generating local IDs before issuing any clears.
+          const collections: CollectionRecord[] = backup.collections.map(
+            ({ currentPair, ...collection }) => ({
               ...collection,
               revision: createId(),
-              lastComparisonAction: clearsUndo ? null : (collection.lastComparisonAction ?? null),
-              updatedAt: timestamp,
-            }
-            await Promise.all([
-              websiteStore.put({
-                ...website,
-                status: 'ready',
-                updatedAt: timestamp,
-              }),
-              collectionStore.put(nextCollection),
-            ])
-            await transaction.done
-            return nextCollection
-          })
-          return updated ? yield* summarize(database, updated) : null
-        }).pipe(Effect.withSpan('library.restoreSite')),
-
-      removeSite: (input) =>
-        Effect.gen(function* () {
-          const database = yield* getDatabase
-          const timestamp = yield* nowMillis()
-          const updated = yield* tryStorage('removeSite', async () => {
-            const transaction = database.transaction(
-              ['collections', 'websites', 'comparisons'],
-              'readwrite',
-            )
-            const collectionStore = transaction.objectStore('collections')
-            const websiteStore = transaction.objectStore('websites')
-            const comparisonStore = transaction.objectStore('comparisons')
-            const [collection, website] = await Promise.all([
-              collectionStore.get(input.collectionId),
-              websiteStore.get(input.websiteId),
-            ])
-            // A restore in another tab may have committed since Remove was clicked.
-            if (
-              !collection ||
-              website?.collectionId !== collection.id ||
-              website.status !== 'unavailable'
-            ) {
-              await transaction.done
-              return collection ?? null
-            }
-
-            const [allWebsites, allComparisons] = await Promise.all([
-              websiteStore.index('by-collection').getAll(collection.id),
-              comparisonStore.index('by-collection').getAll(collection.id),
-            ])
-            const remainingWebsites = allWebsites.filter((candidate) => candidate.id !== website.id)
-            const removedComparisons = allComparisons.filter(
-              (comparison) =>
-                comparison.leftWebsiteId === website.id || comparison.rightWebsiteId === website.id,
-            )
-            const keptComparisons = allComparisons.filter(
-              (comparison) =>
-                comparison.leftWebsiteId !== website.id && comparison.rightWebsiteId !== website.id,
-            )
-
-            const currentPairReferencesSite =
-              collection.currentPair?.leftWebsiteId === website.id ||
-              collection.currentPair?.rightWebsiteId === website.id
-            const nextCollection: CollectionRecord = {
-              ...collection,
-              revision: createId(),
-              currentPair: currentPairReferencesSite ? null : collection.currentPair,
+              currentPair: currentPair
+                ? { ...currentPair, backupId: currentPair.id, id: createId() }
+                : null,
               lastComparisonAction: null,
-              updatedAt: timestamp,
-            }
-
-            const operations: Promise<unknown>[] = [
-              websiteStore.delete(website.id),
-              ...removedComparisons.map((comparison) => comparisonStore.delete(comparison.id)),
-              collectionStore.put(nextCollection),
-            ]
-
-            if (removedComparisons.length > 0) {
-              const recomputed = recomputeWebsiteRatings(
-                remainingWebsites,
-                keptComparisons,
-                timestamp,
-              )
-              operations.push(...recomputed.map((record) => websiteStore.put(record)))
-            }
-
-            await Promise.all(operations)
-            await transaction.done
-            return nextCollection
-          })
-          return updated ? yield* summarize(database, updated) : null
-        }).pipe(Effect.withSpan('library.removeSite')),
-
-      undoLastAction: (collectionId, actionId) =>
-        Effect.gen(function* () {
-          const database = yield* getDatabase
-          const timestamp = yield* nowMillis()
-          const outcome = yield* tryStorage('undoLastAction', async () => {
-            const transaction = database.transaction(
-              ['collections', 'websites', 'comparisons'],
-              'readwrite',
-            )
-            const collectionStore = transaction.objectStore('collections')
-            const websiteStore = transaction.objectStore('websites')
-            const comparisonStore = transaction.objectStore('comparisons')
-            const collection = await collectionStore.get(collectionId)
-            const action = collection?.lastComparisonAction
-            if (!collection || !action || undoActionId(action) !== actionId) {
-              await transaction.done
-              return 'stale' as const
-            }
-
-            const revision = createId()
-            await Promise.all(action.websites.map((website) => websiteStore.put(website)))
-            if (action.kind === 'choice') {
-              await comparisonStore.delete(action.comparisonId)
-            }
-
-            await collectionStore.put({
-              ...collection,
-              revision,
-              currentPair: action.pair,
-              lastComparisonAction: null,
-              updatedAt: timestamp,
-            })
-            const pair = await hydratePair(action.pair, websiteStore)
-            await transaction.done
-            return pair
-          })
-          if (outcome === 'stale') {
-            return yield* Effect.fail(new ComparisonStaleError())
-          }
-          return outcome
-        }).pipe(Effect.withSpan('library.undoLastAction')),
-
-      getRanking: (collectionId) =>
-        Effect.gen(function* () {
-          const database = yield* getDatabase
-          const websites = yield* tryStorage('getRanking', () =>
-            database.getAllFromIndex('websites', 'by-collection', collectionId),
+            }),
           )
-          return websites.toSorted((left, right) => {
-            if (left.status !== right.status) {
-              return left.status === 'ready' ? -1 : 1
-            }
-            return (
-              right.rating - left.rating ||
-              right.wins - left.wins ||
-              right.comparisons - left.comparisons ||
-              left.domain.localeCompare(right.domain)
-            )
-          })
-        }).pipe(Effect.withSpan('library.getRanking')),
+          const operations: Promise<unknown>[] = [
+            collectionStore.clear(),
+            websiteStore.clear(),
+            comparisonStore.clear(),
+            ...collections.map((collection) => collectionStore.add(collection)),
+            ...backup.websites.map((website) => websiteStore.add(website)),
+            ...backup.comparisons.map((comparison) => comparisonStore.add(comparison)),
+          ]
 
-      exportData: () =>
-        Effect.gen(function* () {
-          const database = yield* getDatabase
-          const timestamp = yield* nowMillis()
-          return yield* tryStorage('exportData', async () => {
-            const transaction = database.transaction(['collections', 'websites', 'comparisons'])
-            const [collections, websites, comparisons] = await Promise.all([
-              transaction.objectStore('collections').getAll(),
-              transaction.objectStore('websites').getAll(),
-              transaction.objectStore('comparisons').getAll(),
-            ])
-            await transaction.done
-            return {
-              format: 'site-by-site-library' as const,
-              version: 1 as const,
-              exportedAt: new Date(timestamp).toISOString(),
-              collections: collections.map(exportCollection),
-              websites,
-              comparisons,
-            }
-          })
-        }).pipe(Effect.withSpan('library.exportData')),
-
-      restoreData: (value, expected) =>
-        Effect.gen(function* () {
-          const backup = yield* parseLocalLibraryExport(value)
-          const database = yield* getDatabase
-          const result = yield* tryStorage('restoreData', async () => {
-            const transaction = database.transaction(
-              ['collections', 'websites', 'comparisons'],
-              'readwrite',
-            )
-            const collectionStore = transaction.objectStore('collections')
-            const websiteStore = transaction.objectStore('websites')
-            const comparisonStore = transaction.objectStore('comparisons')
-            // Check the library shown at file selection inside the replacement transaction.
-            if (!matchesRevision(await collectionStore.getAll(), expected)) {
-              await transaction.done
-              return null
-            }
-            // A synchronous exception does not cancel already queued IndexedDB requests.
-            // Finish generating local IDs before issuing any clears.
-            const collections: CollectionRecord[] = backup.collections.map(
-              ({ currentPair, ...collection }) => ({
-                ...collection,
-                revision: createId(),
-                currentPair: currentPair
-                  ? { ...currentPair, backupId: currentPair.id, id: createId() }
-                  : null,
-                lastComparisonAction: null,
-              }),
-            )
-            const operations: Promise<unknown>[] = [
-              collectionStore.clear(),
-              websiteStore.clear(),
-              comparisonStore.clear(),
-              ...collections.map((collection) => collectionStore.add(collection)),
-              ...backup.websites.map((website) => websiteStore.add(website)),
-              ...backup.comparisons.map((comparison) => comparisonStore.add(comparison)),
-            ]
-
-            await Promise.all([...operations, transaction.done])
-            return {
-              collectionCount: backup.collections.length,
-              websiteCount: backup.websites.length,
-              comparisonCount: backup.comparisons.length,
-            }
-          })
-          if (!result) {
-            return yield* Effect.fail(new LibraryChangedError())
+          await Promise.all([...operations, transaction.done])
+          return {
+            collectionCount: backup.collections.length,
+            websiteCount: backup.websites.length,
+            comparisonCount: backup.comparisons.length,
           }
-          return result
-        }).pipe(Effect.withSpan('library.restoreData')),
+        })
+        if (!result) {
+          return yield* new LibraryChangedError()
+        }
+        return result
+      }),
     }
 
     return api
   })
 }
+
+const serverOnlyError = new LibraryOpenError({
+  reason: 'Local library is only available in the browser.',
+})
 
 export class LocalLibrary extends Context.Service<LocalLibrary, LocalLibraryApi>()(
   'site-by-site/LocalLibrary',
@@ -960,7 +946,7 @@ export class LocalLibrary extends Context.Service<LocalLibrary, LocalLibraryApi>
     addWebsites: () => Effect.fail(serverOnlyError),
     renameCollection: () => Effect.fail(serverOnlyError),
     deleteCollection: () => Effect.fail(serverOnlyError),
-    listCollections: () => Effect.fail(serverOnlyError),
+    listCollections: Effect.fail(serverOnlyError),
     getCollection: () => Effect.fail(serverOnlyError),
     getNextPair: () => Effect.fail(serverOnlyError),
     recordChoice: () => Effect.fail(serverOnlyError),
@@ -969,14 +955,10 @@ export class LocalLibrary extends Context.Service<LocalLibrary, LocalLibraryApi>
     removeSite: () => Effect.fail(serverOnlyError),
     undoLastAction: () => Effect.fail(serverOnlyError),
     getRanking: () => Effect.fail(serverOnlyError),
-    exportData: () => Effect.fail(serverOnlyError),
+    exportData: Effect.fail(serverOnlyError),
     restoreData: () => Effect.fail(serverOnlyError),
   })
 }
-
-const serverOnlyError = new LibraryOpenError({
-  reason: 'Local library is only available in the browser.',
-})
 
 async function hydratePair(
   currentPair: BackupCurrentPair,

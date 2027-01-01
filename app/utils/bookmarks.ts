@@ -65,8 +65,8 @@ function ensureFolder(folders: Map<string, { name: string; urls: Set<string> }>,
 }
 
 function readAttribute(attributes: string, name: string): string | null {
-  const match = attributes.match(
-    new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i'),
+  const match = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(
+    attributes,
   )
   return match?.[1] ?? match?.[2] ?? match?.[3] ?? null
 }
