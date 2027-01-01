@@ -31,7 +31,7 @@
     "types": "cf workers types"
   },
   "dependencies": {
-    "effect": "4.2.2",
+    "effect": "4.2.3",
     "idb": "^8.0.4"
   },
   "devDependencies": {
