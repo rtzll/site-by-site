@@ -2,7 +2,7 @@ import { Effect, Option } from 'effect'
 import { HtmlCommand } from 'effect/ui/html'
 import { HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
-import { describe, expect, it } from 'vite-plus/test'
+import { assert, describe, expect, it } from 'vite-plus/test'
 
 import type { CollectionSummary, ComparisonPair } from '../domain/library.ts'
 import { CompareStage, CompareStageEvent, TimeoutPairLoading } from './compare-stage.ts'
@@ -51,10 +51,12 @@ describe('CompareStage (HtmlScene)', () => {
       // Both iframes loading clears the stage loading overlay and interrupts TimeoutPairLoading.
       const iframes = s.all(Locator.tag('iframe'))
       expect(iframes).toHaveLength(2)
-      s.fire(Locator.attr('title', iframes[0].attrs!.title), 'load', {})
-        .fire(Locator.attr('title', iframes[1].attrs!.title), 'load', {})
-        .expect(stage)
-        .toHaveAttribute('class', /^(?!.*is-loading)/)
+      for (const iframe of iframes) {
+        const title = iframe.attrs?.title
+        assert.isDefined(title)
+        s.fire(Locator.attr('title', title), 'load', {})
+      }
+      s.expect(stage).toHaveAttribute('class', /^(?!.*is-loading)/)
 
       // Dragging and double-clicking the divider updates and resets --divider.
       s.fire(divider, 'pointerdown', { x: 250 })

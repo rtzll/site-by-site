@@ -25,9 +25,13 @@ export function selectPair(
   }
 
   let candidates: { first: RankedWebsite; second: RankedWebsite }[] = []
-  for (let index = 0; index < websites.length; index++) {
+  for (const [index, first] of websites.entries()) {
     for (let secondIndex = index + 1; secondIndex < websites.length; secondIndex++) {
-      candidates.push({ first: websites[index], second: websites[secondIndex] })
+      const second = websites[secondIndex]
+      if (second === undefined) {
+        throw new TypeError(`Missing website at index ${secondIndex}`)
+      }
+      candidates.push({ first, second })
     }
   }
 

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { Clock, Effect, Layer, Random } from 'effect'
-import { describe, expect, it } from 'vite-plus/test'
+import { assert, describe, expect, it } from 'vite-plus/test'
 
 import {
   BackupDamagedError,
@@ -117,6 +117,7 @@ describe('LocalLibrary (Effect)', () => {
         })
 
         const ranking = yield* library.getRanking(collection.id)
+        assert.isDefined(ranking[0])
         expect(pickRankingFields(ranking[0])).toEqual({
           id: pair!.left.id,
           rating: 1020,
@@ -332,6 +333,7 @@ describe('LocalLibrary (Effect)', () => {
         const currentPair = yield* source.getNextPair(sourceCollection.id)
         const backup = yield* source.exportData
         const ranking = yield* source.getRanking(sourceCollection.id)
+        assert.isDefined(backup.collections[0])
         expect('lastComparisonAction' in backup.collections[0]).toBe(false)
         return { backup, sourceCollectionId: sourceCollection.id, currentPair, ranking }
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(zeroRandom, fixedClock(isoDate)))),
@@ -358,6 +360,7 @@ describe('LocalLibrary (Effect)', () => {
         const damaged = structuredClone(exported.backup) as unknown as {
           websites: { collectionId: string }[]
         }
+        assert.isDefined(damaged.websites[0])
         damaged.websites[0].collectionId = 'missing-collection'
         const damagedError = yield* Effect.flip(target.restoreData(damaged, expected))
         expect(damagedError).toBeInstanceOf(BackupDamagedError)
