@@ -64,7 +64,9 @@ function holdLibraryWrites(page: Page) {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open('site-by-site')
       request.addEventListener('success', () => resolve(request.result))
-      request.addEventListener('error', () => reject(request.error))
+      request.addEventListener('error', () =>
+        reject(request.error ?? new Error('Could not open site-by-site')),
+      )
     })
     const store = database.transaction('collections').objectStore('collections')
     let holding = true
